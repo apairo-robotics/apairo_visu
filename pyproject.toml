@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "apairo-visu"
-version = "0.1.1"
+version = "0.1.2"
 description = "Interactive 3D LiDAR visualisation for apairo datasets"
 readme = "README.md"
 authors = [
@@ -39,7 +39,7 @@ Issues = "https://github.com/apairo-robotics/apairo_visu/issues"
 [project.entry-points."apairo.cli_plugins"]
 studio = "apairo_visu.studio.cli:main"
 visu = "apairo_visu.__main__:main"
-rerun = "apairo_visu.rerun.cli:main"
+rerun = "apairo_visu.rerun_entry:main"
 
 [project.optional-dependencies]
 # The desktop viewer (`apairo visu`, LidarViewer) is the only part that renders

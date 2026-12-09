@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2
+
+### Rerun
+
+- `apairo rerun` without the `[rerun]` extra prints the command that installs it, instead of a `ModuleNotFoundError` traceback. The subcommand is listed as soon as apairo-visu is installed (`pip install "apairo[visu]"` included), so it is the first thing a new user meets.
+
 ## 0.1.1
 
 ### Studio

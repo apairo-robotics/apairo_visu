@@ -1,12 +1,10 @@
 """apairo_visu.rerun command-line interface.
 
-Exposed two ways, both calling :func:`main`:
-
-* ``apairo rerun ...`` -- ecosystem subcommand discovered by the apairo CLI
-  through the ``apairo.cli_plugins`` entry-point group.  apairo never depends on
-  apairo_visu.rerun; it dispatches to whatever is installed (same mechanism as
-  ``apairo extractor``).
-* ``apairo-rerun ...``  -- standalone console script.
+Exposed as ``apairo rerun ...``, an ecosystem subcommand the apairo CLI
+discovers through the ``apairo.cli_plugins`` entry-point group and reaches
+:func:`main` through :mod:`apairo_visu.rerun_entry`. apairo never depends on apairo_visu.rerun (same mechanism as
+``apairo ros``). It needs the ``[rerun]`` extra; without it, the entry point says
+what to install.
 
 Replay a sequence and watch the chosen sensors evolve along the timeline: one 3D
 view per ``--lidar`` channel, one 2D view per ``--camera`` channel, side by side.
