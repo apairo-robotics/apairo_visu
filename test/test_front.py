@@ -187,3 +187,27 @@ console.log(JSON.stringify([
 ]));
 """)
     assert out == [250, 850, 0, 599]
+
+
+def test_world_frame_cloud_keeps_its_precision_in_float32(tmp_path):
+    """Review 2026-12-09: float64 UTM positions were quantised to 0.5 m in float32."""
+    script = tmp_path / "origin.mjs"
+    script.write_text("""
+const { cloudOrigin, voxelize } = await import(%s);
+const n = 40000, data = new Float64Array(n * 3);
+for (let i = 0; i < n; i++) {
+  data[i * 3] = 4480000 + (i %% 200) * 0.02;
+  data[i * 3 + 1] = 590000 + Math.floor(i / 200) * 0.02;
+  data[i * 3 + 2] = 1;
+}
+const { origin } = cloudOrigin(data, n, 3, 0.1);
+const pos = new Float32Array(n * 3);
+for (let i = 0; i < n; i++) for (let a = 0; a < 3; a++) pos[i * 3 + a] = data[i * 3 + a] - origin[a];
+const xs = new Set(); for (let i = 0; i < n; i++) xs.add(pos[i * 3]);
+const local = cloudOrigin(new Float64Array([1, 2, 3, 4, 5, 6]), 2, 3, 0.1).origin;
+console.log(JSON.stringify({ xs: xs.size, cells: voxelize(pos, n, 0.1).cells, local }));
+""" % json.dumps((SRC / "voxels.js").as_uri()))
+    run = subprocess.run([node, str(script)], capture_output=True, text=True, check=True)
+    out = json.loads(run.stdout)
+    assert out["xs"] == 200 and out["cells"] == 1600
+    assert out["local"] == [0, 0, 0]

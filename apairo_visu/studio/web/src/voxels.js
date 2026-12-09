@@ -145,3 +145,36 @@ export function majorityColors(vox, rgb) {
   }
   return out;
 }
+
+/* -------------------------------------------------------------- origin */
+
+// float32 keeps ~7 digits: a cloud in a world frame (UTM, 4.5e6 m) written to
+// a Float32Array lands on a grid of half a metre. The engine therefore gets
+// positions relative to an origin chosen in doubles, a multiple of the voxel
+// size so the cells stay on the absolute world grid. Local clouds (every
+// coordinate under LOCAL_LIMIT) keep origin [0, 0, 0]. `prev` is kept while
+// the cloud stays near it and the size is unchanged, so the scene does not
+// jump from one frame to the next under a camera that is not reframed.
+const LOCAL_LIMIT = 1e4;
+
+export function cloudOrigin(data, n, stride, size, prev = null) {
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < n; i++) {
+    for (let a = 0; a < 3; a++) {
+      const v = Number(data[i * stride + a]);
+      if (!Number.isFinite(v)) continue;
+      if (v < lo[a]) lo[a] = v;
+      if (v > hi[a]) hi[a] = v;
+    }
+  }
+  if (lo.some((v) => !Number.isFinite(v))) return { origin: [0, 0, 0], size };
+  if (lo.every((v, a) => Math.abs(v) < LOCAL_LIMIT && Math.abs(hi[a]) < LOCAL_LIMIT)) {
+    return { origin: [0, 0, 0], size };
+  }
+  const centre = lo.map((v, a) => (v + hi[a]) / 2);
+  if (prev && prev.size === size
+      && prev.origin.every((o, a) => Math.abs(centre[a] - o) < LOCAL_LIMIT)) {
+    return prev;
+  }
+  return { origin: centre.map((c) => Math.round(c / size) * size), size };
+}

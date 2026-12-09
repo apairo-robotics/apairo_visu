@@ -11,7 +11,7 @@ import {
   rasterCanvas, sourceFit, statsLine, uniqueCounts, valuesText,
 } from "./views.js";
 import { seekTrack, shownSequence } from "./seek.js";
-import { majorityColors, voxelize } from "./voxels.js";
+import { cloudOrigin, majorityColors, voxelize } from "./voxels.js";
 
 export const el = (tag, cls, text) => {
   const node = document.createElement(tag);
@@ -368,8 +368,13 @@ const MAX_OUTLINED_CELLS = 40000;
 // occupied one gets outlined, and the cloud can be replaced by one centroid
 // per cell. Returns {points, vox, capped} — what ended up on screen, and what
 // it was cut into.
+let sceneOrigin = null;
 function feedCloud3d(viewer, arr, spec) {
   const [n, stride] = arr.shape;
+  // Positions go to the engine in float32: subtract an origin chosen in
+  // doubles so a world-frame cloud keeps its precision (see cloudOrigin).
+  sceneOrigin = cloudOrigin(arr.data, n, stride, viewSettings.voxelSize, sceneOrigin);
+  const [ox, oy, oz] = sceneOrigin.origin;
   const toColor = cloudColorMapper(spec);
   const pos = new Float32Array(n * 3);
   const rgb = new Float32Array(n * 3);
@@ -379,7 +384,7 @@ function feedCloud3d(viewer, arr, spec) {
     const y = Number(arr.data[i * stride + 1]);
     const z = Number(arr.data[i * stride + 2]);
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
-    pos[k * 3] = x; pos[k * 3 + 1] = y; pos[k * 3 + 2] = z;
+    pos[k * 3] = x - ox; pos[k * 3 + 1] = y - oy; pos[k * 3 + 2] = z - oz;
     const c = toColor(spec.values[i]);
     rgb[k * 3] = c[0] / 255; rgb[k * 3 + 1] = c[1] / 255; rgb[k * 3 + 2] = c[2] / 255;
     k++;
