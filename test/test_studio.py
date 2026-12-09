@@ -1072,3 +1072,21 @@ def test_series_reads_a_small_cloud_as_a_cloud():
     result = reg.series(node_id, "radar", [0, 7])
     assert result["cols"]["0"] == pytest.approx([20.0] * 4)
     assert result["cols"]["7"] == [None] * 4
+
+
+def test_entries_of_a_profiled_dataset_name_file_stem_and_sequence_row():
+    """Review 2026-12-09: a profiled dataset listed no file and global rows."""
+    from pathlib import Path
+
+    import apairo
+    from apairo.dataset.semantic_kitti.dataset import SemanticKittiDataset
+
+    asset = Path(apairo.__file__).resolve().parents[1] / "test" / "assets" / "mini_semantic_kitti"
+    if not asset.exists():
+        pytest.skip("mini_semantic_kitti asset not available")
+    reg = StudioRegistry([SemanticKittiDataset(str(asset))])
+    top = reg.spec.nodes[0].id
+    rows = reg.entries(top, "labels")["entries"]
+    assert [r["row"] for r in rows] == [0, 1, 2, 0, 1, 2]
+    assert [r["stem"] for r in rows] == ["000000", "000001", "000002"] * 2
+    assert all(r["file"] == r["stem"] + ".label" for r in rows)

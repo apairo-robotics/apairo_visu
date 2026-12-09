@@ -37,3 +37,23 @@ export function seekTrack(t, text, sequences = null, near = null) {
 export function shownSequence(sample, held) {
   return (held ? held.frame : sample.frame)?.sequence ?? null;
 }
+
+// Position in a channel's listing of the event at (or before) global frame
+// `frame`. Under a sequence filter the listing holds only that sequence's
+// events, so the position counts from its first one (runs: detail.sequences).
+export function pagePosition(indices, frame, sequences = null, sequence = "") {
+  const bound = (value, after) => { // first position with index >= value (> if after)
+    let lo = 0, hi = indices.length;
+    while (lo < hi) {
+      const m = (lo + hi) >> 1;
+      if (indices[m] < value || (after && indices[m] === value)) lo = m + 1; else hi = m;
+    }
+    return lo;
+  };
+  const best = Math.max(0, bound(frame, true) - 1);
+  const run = sequence ? (sequences || []).find((s) => s.id === sequence) : null;
+  if (!run) return best;
+  const first = bound(run.start, false), end = bound(run.stop, false);
+  if (end <= first) return 0;
+  return Math.max(first, Math.min(best, end - 1)) - first;
+}

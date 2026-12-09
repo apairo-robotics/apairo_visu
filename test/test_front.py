@@ -141,7 +141,7 @@ console.log(calls);
 def _seek_run(tmp_path, body):
     script = tmp_path / "seek.mjs"
     script.write_text(
-        "const { seekTrack, shownSequence } = await import(%s);\n%s"
+        "const { seekTrack, shownSequence, pagePosition } = await import(%s);\n%s"
         % (json.dumps((SRC / "seek.js").as_uri()), body))
     run = subprocess.run([node, str(script)], capture_output=True, text=True, check=True)
     return json.loads(run.stdout)
@@ -172,3 +172,18 @@ console.log(JSON.stringify([
 ]));
 """)
     assert out == ["seq_a", "seq_b"]
+
+
+def test_list_page_counts_inside_the_filtered_sequence(tmp_path):
+    """Review 2026-12-09: find/here paged by the whole track under a sequence filter."""
+    out = _seek_run(tmp_path, """
+const indices = Array.from({ length: 1200 }, (_, i) => i);
+const seqs = [{ id: "seq_a", start: 0, stop: 600 }, { id: "seq_b", start: 600, stop: 1200 }];
+console.log(JSON.stringify([
+  pagePosition(indices, 850, seqs, "seq_b"),
+  pagePosition(indices, 850, seqs, ""),
+  pagePosition(indices, 10, seqs, "seq_b"),
+  pagePosition(indices, 5000, seqs, "seq_b"),
+]));
+""")
+    assert out == [250, 850, 0, 599]

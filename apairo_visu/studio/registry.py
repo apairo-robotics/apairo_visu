@@ -363,12 +363,16 @@ class StudioRegistry:
         stems = (track or {}).get("stems")
         # A synchronous dataset has no per-channel timeline: every frame
         # carries the channel, so the listing is the whole frame axis.
-        if not indices:
+        synchronous = not indices
+        if synchronous:
             try:
                 indices = list(range(len(ds)))
             except Exception:
                 indices = []
             stems = None
+        starts: dict[str, int] = {}
+        for run in (self._sequences(ds) or []) if synchronous else []:
+            starts.setdefault(run["id"], run["start"])
         seq_ids = getattr(ds, "frame_sequence_ids", None)
         seq_ids = None if seq_ids is None else np.asarray(seq_ids)
         if sequence is not None and seq_ids is not None:
@@ -389,12 +393,24 @@ class StudioRegistry:
             entry: dict = {"index": index, "pos": k}
             if stems is not None:
                 entry["stem"] = stems[k]
+            elif synchronous:
+                entry["stem"] = self._stem(ds, index)
             try:
                 ref = ds.frame_info(index)
                 seq = getattr(ref, "sequence", None)
                 row = getattr(ref, "row", None)
                 entry["sequence"] = None if seq is None else str(seq)
                 entry["row"] = None if row is None else int(row)
+                if synchronous and entry["sequence"] in starts:
+                    # frame_info counts rows over the whole dataset here; the
+                    # list shows them per sequence, as an asynchronous root does.
+                    entry["row"] = index - starts[entry["sequence"]]
+                named = self._profiled_file(ds, channel, index) if synchronous else None
+                if named is not None:
+                    entry["file"], entry["bytes"] = named
+                    entry["timestamp"] = None
+                    rows.append(entry)
+                    continue
                 owner = self._owner(ds, entry["sequence"])
                 if owner is not None and entry["row"] is not None:
                     name, size, shared = self._file_of(owner, channel, entry["row"])
@@ -462,6 +478,23 @@ class StudioRegistry:
         except Exception:
             size = None
         return name, size, True
+
+    @staticmethod
+    def _profiled_file(ds, channel: str, index: int) -> tuple | None:
+        """``(name, bytes)`` of frame *index* on a profiled dataset.
+
+        Those keep one path per frame in ``_files[channel]`` (SemanticKITTI,
+        RELLIS, GOOSE); ``None`` for anything laid out otherwise.
+        """
+        files = (getattr(ds, "_files", None) or {}).get(channel)
+        if not isinstance(files, (list, tuple)) or not 0 <= index < len(files):
+            return None
+        path = str(files[index])
+        try:
+            size = os.stat(path).st_size
+        except OSError:
+            size = None
+        return os.path.basename(path), size
 
     def _channel_file(self, owner, channel: str) -> str | None:
         """The lone data file of a channel directory, cached per channel.
