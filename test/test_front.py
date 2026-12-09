@@ -72,6 +72,9 @@ out.cloudPoints = cloud.rects.length;
 
 // values >= 1000 keep their digits
 out.values = views.valuesText({ data: new Float64Array([448123.45, 448129.87, 1731312001, 1001, 1002]) });
+out.exact = views.valuesText({ data: new Float64Array([1700000000.1, 1700000000.2, 123456789012]) });
+out.exactBig = views.valuesText({ data: new BigInt64Array([1760456485500467n, 1760456485600467n]) });
+out.f32 = views.valuesText({ data: new Float32Array([0.1, 448123.45]) });
 out.stats = views.statsLine({ data: new Float64Array([448123.45, 448129.87]) });
 out.title = [
   views.metricsTitle("lidar", { shape: [150000, 4], fullRows: 300000 }),
@@ -121,6 +124,10 @@ def test_int64_clouds_are_drawn_in_the_top_view(front):
 def test_large_values_keep_their_digits(front):
     """Review 2026-12-09: values >= 1000 were shown with 3 significant digits."""
     assert front["values"] == "[448123.45, 448129.87, 1731312001, 1001, 1002]"
+    # Review 2026-12-09, relecture: raw values are not rounded to ten digits.
+    assert front["exact"] == "[1700000000.1, 1700000000.2, 123456789012]"
+    assert front["exactBig"] == "[1760456485500467, 1760456485600467]"
+    assert front["f32"] == "[0.1, 448123.44]"
     assert "448123.45" in front["stats"] and "448126.66" in front["stats"]
 
 
@@ -222,3 +229,11 @@ def test_metrics_title_names_the_real_shape_and_the_sample(front):
     assert front["title"][0] == (
         "lidar — 300000 × 4 (statistics on a sample of 150000 rows)")
     assert front["title"][1] == "imu — 6"
+
+
+def test_each_data_panel_keeps_its_own_cloud_origin():
+    """Review 2026-12-09, relecture: the 3D origin was one module variable shared
+    by every panel, so two 3D panels reset each other's hysteresis."""
+    src = (SRC / "datapanel.js").read_text()
+    assert "let sceneOrigin" not in src
+    assert "inst.origin = cloudOrigin(" in src and "origin: null" in src

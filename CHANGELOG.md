@@ -19,7 +19,8 @@
   (positions sent relative to an origin chosen in doubles), and the voxel
   footer counts the real cells.
 - Studio: values of 1000 and more are shown with ten significant digits
-  instead of three (UTM coordinates, timestamps and integer ids stay
+  instead of three in axis labels and statistics; the values panel shows raw
+  values exactly (epoch seconds, microsecond stamps and integer ids stay
   distinguishable).
 - Studio: int64/uint64 clouds are drawn in the top view (drawCloud converts
   BigInt coordinates).

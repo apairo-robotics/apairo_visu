@@ -368,13 +368,15 @@ const MAX_OUTLINED_CELLS = 40000;
 // occupied one gets outlined, and the cloud can be replaced by one centroid
 // per cell. Returns {points, vox, capped} — what ended up on screen, and what
 // it was cut into.
-let sceneOrigin = null;
-function feedCloud3d(viewer, arr, spec) {
+// The origin lives on the panel's 3D instance (``inst.origin``): its hysteresis
+// compares with the previous frame of the same panel only.
+function feedCloud3d(inst, arr, spec) {
+  const viewer = inst.viewer;
   const [n, stride] = arr.shape;
   // Positions go to the engine in float32: subtract an origin chosen in
   // doubles so a world-frame cloud keeps its precision (see cloudOrigin).
-  sceneOrigin = cloudOrigin(arr.data, n, stride, viewSettings.voxelSize, sceneOrigin);
-  const [ox, oy, oz] = sceneOrigin.origin;
+  inst.origin = cloudOrigin(arr.data, n, stride, viewSettings.voxelSize, inst.origin);
+  const [ox, oy, oz] = inst.origin.origin;
   const toColor = cloudColorMapper(spec);
   const pos = new Float32Array(n * 3);
   const rgb = new Float32Array(n * 3);
@@ -849,7 +851,7 @@ export function dataSpec(binding) {
         // engine documents for multi-viewer hosts).
         viewer.flyGate = hasKeys;
         applyViewSettings(viewer);
-        v3d = { host, viewer, framed: false };
+        v3d = { host, viewer, framed: false, origin: null };
         return v3d;
       };
 
@@ -903,7 +905,7 @@ export function dataSpec(binding) {
             stage.appendChild(inst.host);
             inst.viewer.resize(); // the host just got its size from the stage
             const spec = colorSpec();
-            const fed = feedCloud3d(inst.viewer, arr, spec);
+            const fed = feedCloud3d(inst, arr, spec);
             // After setCloud, not before: it rebuilds the ground grid, which
             // would come back visible on every frame otherwise.
             applyViewSettings(inst.viewer);

@@ -276,8 +276,21 @@ export function drawHist(canvas, arr, accent, muted) {
 
 /* -------------------------------------------------------------- values */
 
+// Raw values are shown exactly (the shortest text that reads back the same
+// double; BigInt ids whole), never rounded: epoch seconds 0.1 s apart and
+// 12-digit ids must stay distinct. A float32 is shown with the fewest digits
+// that read back as the same float32 (0.1, not 0.10000000149011612).
+const f32Text = (v) => {
+  for (let p = 1; p < 9; p++) {
+    const t = +v.toPrecision(p);
+    if (Math.fround(t) === v) return String(t);
+  }
+  return String(+v.toPrecision(9));
+};
+
 export function valuesText(arr) {
-  const vals = Array.from(arr.data, (v) => fmt(Number(v)));
+  const f32 = arr.data instanceof Float32Array;
+  const vals = Array.from(arr.data, (v) => (f32 && Number.isFinite(v) ? f32Text(v) : String(v)));
   return `[${vals.join(", ")}]`;
 }
 
