@@ -595,6 +595,8 @@ class LidarViewer:
                 pts.copy(),
                 labels.copy() if labels is not None else None,
                 frame_idx=frame_idx,
+                point_key=self.cfg.point_key,
+                label_key=self.cfg.label_key,
             )
         except Exception as exc:
             traceback.print_exc()
@@ -782,18 +784,20 @@ class LidarViewer:
     def _update_cloud(self, i: int, pts: np.ndarray, labels: np.ndarray | None) -> None:
         scene = self._scenes[i].scene
 
-        if self._camera_initialized[i]:
-            scene.remove_geometry("cloud")
+        # Always clear the previous cloud: a pipeline switched off and on again
+        # still holds its old one, and Open3D refuses a second "cloud".
+        scene.remove_geometry("cloud")
 
         xyz  = pts[:, :3]
-        mask = np.ones(len(xyz), dtype=bool)
+        # NaN non-returns of an organized cloud are not drawn.
+        mask = np.isfinite(xyz).all(axis=1)
 
         if self._display_mode == 0 and labels is not None:
             # Hide only the classes unticked in the filter: a label the list
             # does not offer (absent from semantic_map) cannot be ticked, so
             # it stays visible -- grey when the colour map lacks it too.
             hidden = set(self._class_ids_list[i]) - self._active_classes_list[i]
-            mask = ~np.isin(labels, list(hidden))
+            mask &= ~np.isin(labels, list(hidden))
 
         xyz_f = xyz[mask].astype(np.float64)
         if len(xyz_f) == 0:
@@ -912,9 +916,9 @@ class LidarViewer:
         unique_ids = sorted(int(v) for v in np.unique(labels))
         if unique_ids == self._class_ids_list[i]:
             return  # nothing changed
-        n = len(unique_ids)
-        cmap = auto_color_map(n)
-        self._color_maps[i]          = {uid: cmap[j] for j, uid in enumerate(unique_ids)}
+        # The colour follows the id, not its rank among the ids of this frame.
+        cmap = auto_color_map(20)
+        self._color_maps[i]          = {uid: cmap[uid % 20] for uid in unique_ids}
         self._semantic_maps[i]       = {uid: str(uid) for uid in unique_ids}
         self._class_ids_list[i]      = unique_ids
         self._active_classes_list[i] = set(unique_ids)

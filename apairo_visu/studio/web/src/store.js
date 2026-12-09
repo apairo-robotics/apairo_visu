@@ -198,28 +198,30 @@ export function locate(nodeId, stem, { channel, sequence } = {}) {
 
 // One channel of one PRECISE frame (not the global frame): used to hold the
 // last available data when the bound channel is absent at the current
-// frame. Cached for the session: frames are immutable while serving.
-const oneCache = new Map(); // `${nodeId}:${index}:${channel}` -> promise
+// frame. Frames are immutable while serving, but a decoded cloud weighs
+// megabytes: only the latest frame per node+channel is kept, so a scan
+// through thousands of held frames does not accumulate them.
+const oneCache = new Map(); // `${nodeId}:${channel}` -> {index, promise}
 
 export function sampleOne(nodeId, index, channel) {
-  const key = `${nodeId}:${index}:${channel}`;
-  if (!oneCache.has(key)) {
-    const promise = api(
-      `/api/node/${nodeId}/sample/${index}?channels=${encodeURIComponent(channel)}`
-    ).then((payload) => {
-      const encoded = payload.channels[channel];
-      return {
-        index,
-        timestamp: payload.timestamp ?? null,
-        frame: payload.frame ?? null,
-        arr: encoded === undefined || encoded.repr !== undefined
-          ? null
-          : decodeArray(encoded),
-      };
-    });
-    oneCache.set(key, promise);
-  }
-  return oneCache.get(key);
+  const key = `${nodeId}:${channel}`;
+  const hit = oneCache.get(key);
+  if (hit && hit.index === index) return hit.promise;
+  const promise = api(
+    `/api/node/${nodeId}/sample/${index}?channels=${encodeURIComponent(channel)}`
+  ).then((payload) => {
+    const encoded = payload.channels[channel];
+    return {
+      index,
+      timestamp: payload.timestamp ?? null,
+      frame: payload.frame ?? null,
+      arr: encoded === undefined || encoded.repr !== undefined
+        ? null
+        : decodeArray(encoded),
+    };
+  });
+  oneCache.set(key, { index, promise });
+  return promise;
 }
 
 // Decoded channels of one frame at a node (clamped to its length): the

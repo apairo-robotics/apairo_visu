@@ -265,6 +265,7 @@ class StudioRegistry:
         except Exception:
             pass
         values: dict[int, list] = {c: [] for c in cols}
+        flat = self._series_flat(ds, channel)
         for i in range(start, stop):
             try:
                 frame = np.asarray(src[i].data[channel])
@@ -273,7 +274,7 @@ class StudioRegistry:
                     values[c].append(None)
                 continue
             for c in cols:
-                values[c].append(self._reduce(frame, c))
+                values[c].append(self._reduce(frame, c, flat))
         return {
             "start": start,
             "stop": stop,
@@ -362,12 +363,16 @@ class StudioRegistry:
         stems = (track or {}).get("stems")
         # A synchronous dataset has no per-channel timeline: every frame
         # carries the channel, so the listing is the whole frame axis.
-        if not indices:
+        synchronous = not indices
+        if synchronous:
             try:
                 indices = list(range(len(ds)))
             except Exception:
                 indices = []
             stems = None
+        starts: dict[str, int] = {}
+        for run in (self._sequences(ds) or []) if synchronous else []:
+            starts.setdefault(run["id"], run["start"])
         seq_ids = getattr(ds, "frame_sequence_ids", None)
         seq_ids = None if seq_ids is None else np.asarray(seq_ids)
         if sequence is not None and seq_ids is not None:
@@ -388,12 +393,24 @@ class StudioRegistry:
             entry: dict = {"index": index, "pos": k}
             if stems is not None:
                 entry["stem"] = stems[k]
+            elif synchronous:
+                entry["stem"] = self._stem(ds, index)
             try:
                 ref = ds.frame_info(index)
                 seq = getattr(ref, "sequence", None)
                 row = getattr(ref, "row", None)
                 entry["sequence"] = None if seq is None else str(seq)
                 entry["row"] = None if row is None else int(row)
+                if synchronous and entry["sequence"] in starts:
+                    # frame_info counts rows over the whole dataset here; the
+                    # list shows them per sequence, as an asynchronous root does.
+                    entry["row"] = index - starts[entry["sequence"]]
+                named = self._profiled_file(ds, channel, index) if synchronous else None
+                if named is not None:
+                    entry["file"], entry["bytes"] = named
+                    entry["timestamp"] = None
+                    rows.append(entry)
+                    continue
                 owner = self._owner(ds, entry["sequence"])
                 if owner is not None and entry["row"] is not None:
                     name, size, shared = self._file_of(owner, channel, entry["row"])
@@ -461,6 +478,23 @@ class StudioRegistry:
         except Exception:
             size = None
         return name, size, True
+
+    @staticmethod
+    def _profiled_file(ds, channel: str, index: int) -> tuple | None:
+        """``(name, bytes)`` of frame *index* on a profiled dataset.
+
+        Those keep one path per frame in ``_files[channel]`` (SemanticKITTI,
+        RELLIS, GOOSE); ``None`` for anything laid out otherwise.
+        """
+        files = (getattr(ds, "_files", None) or {}).get(channel)
+        if not isinstance(files, (list, tuple)) or not 0 <= index < len(files):
+            return None
+        path = str(files[index])
+        try:
+            size = os.stat(path).st_size
+        except OSError:
+            size = None
+        return os.path.basename(path), size
 
     def _channel_file(self, owner, channel: str) -> str | None:
         """The lone data file of a channel directory, cached per channel.
@@ -564,15 +598,33 @@ class StudioRegistry:
         except Exception:
             return None
 
+    def _series_flat(self, ds, channel: str) -> bool | None:
+        """Whether *channel* is a small matrix (index into ``a.flat``).
+
+        Decided once per channel from the channel table, as the front does
+        (``componentOptions``), so a cloud whose point count dips under 16
+        is not read as a matrix mid-series. ``None``: shape unknown, each
+        frame decides.
+        """
+        for row in self._channels(ds):
+            if row.get("key") == channel:
+                shape = row.get("shape")
+                if shape is None:
+                    return None
+                return len(shape) == 2 and shape[0] <= 16 and shape[0] * shape[1] <= 64
+        return None
+
     @staticmethod
-    def _reduce(a: np.ndarray, c: int) -> float | None:
+    def _reduce(a: np.ndarray, c: int, flat: bool | None = None) -> float | None:
         try:
+            if flat is None:
+                flat = a.ndim == 2 and a.shape[0] <= 16
             if a.ndim == 1:
                 val = float(a[c]) if 0 <= c < a.shape[0] else None
-            elif a.ndim == 2 and a.shape[0] <= 16:
+            elif a.ndim == 2 and flat:
                 val = float(a.flat[c]) if 0 <= c < a.size else None
             elif a.ndim == 2:
-                col = a[:, min(c, a.shape[1] - 1)].astype(np.float64)
+                col = a[:, c].astype(np.float64) if 0 <= c < a.shape[1] else np.empty(0)
                 col = col[np.isfinite(col)]
                 val = float(col.mean()) if col.size else None
             else:

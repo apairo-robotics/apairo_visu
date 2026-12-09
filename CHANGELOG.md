@@ -1,5 +1,74 @@
 # Changelog
 
+## 0.1.2
+
+### Rerun
+
+- `apairo rerun` without the `[rerun]` extra prints the command that installs it, instead of a `ModuleNotFoundError` traceback. The subcommand is listed as soon as apairo-visu is installed (`pip install "apairo[visu]"` included), so it is the first thing a new user meets.
+
+### Found by the review of 2026-12-09
+
+- Studio: the frame-metrics panel names the frame's real shape and says its
+  statistics are computed on a sample when the server decimated the rows.
+- Studio: a held scan is headed with its own sequence, not the current
+  frame's.
+- Studio: the series panel decides matrix versus per-point once per channel
+  (from the channel table, like the front) and returns None for a column out
+  of range instead of the last one.
+- Studio: the 3D view keeps the precision of world-frame float64 clouds
+  (positions sent relative to an origin chosen in doubles), and the voxel
+  footer counts the real cells.
+- Studio: values of 1000 and more are shown with ten significant digits
+  instead of three in axis labels and statistics; the values panel shows raw
+  values exactly (epoch seconds, microsecond stamps and integer ids stay
+  distinguishable).
+- Studio: int64/uint64 clouds are drawn in the top view (drawCloud converts
+  BigInt coordinates).
+- Studio: a stem typed in a data panel's frame field resolves in the sequence
+  on screen before any other; on a synchronous dataset the tooltip says the
+  field takes a global index.
+- Studio: the list panel names file, stem and per-sequence row on profiled
+  datasets (SemanticKITTI, RELLIS, GOOSE), and find/here page correctly under
+  a sequence filter.
+- Studio: /sample sends big-endian channels as arrays, like /try, instead of a
+  repr.
+- Studio: the series panel pages through its whole range instead of stopping
+  at the first 2000 frames.
+- Studio: the held-frame cache keeps one decoded frame per node and channel
+  instead of every held scan of the session.
+- **Open3D viewer without a label config**: a class keeps its colour from one
+  frame to the next (`tab20[id % 20]`) instead of being renumbered when a new
+  id appears; `docs/label_configs.md` now says 20 colours, not 32.
+- **Open3D viewer**: a pipeline switched off then on again shows the current
+  frame's cloud instead of the stale one (the previous cloud is always removed
+  before the new one is added).
+- **Open3D viewer, Height and Intensity modes**: one NaN point no longer gives
+  the whole cloud a single colour; `height_colors` and `intensity_colors`
+  ignore non-finite values (neutral grey for them), and the viewer no longer
+  draws NaN points.
+- **Rerun backend**: labels outside 0..65535 (e.g. an ignore value of -1, or
+  70000) raise a `ValueError` instead of wrapping around in uint16 (-1 showed
+  as class 65535, 70000 as class 4464).
+- **`apairo rerun --pose`**: works on a dataset that is already synchronous
+  (Rellis with poses) instead of ending in a `synchronize()` ValueError
+  traceback, with or without `--labels`.
+- **`graph.export`**: SVG, HTML, DOT and Mermaid files are written as UTF-8
+  whatever the locale (the SVG declares UTF-8; a long parameter or an accented
+  name failed on non-UTF-8 locales).
+- **Rerun backend**: label config colours apply to every id of `color_map`,
+  also ids absent from `semantic_map` (named by their id) and configs with
+  `color_map` only, as in the Open3D viewer.
+- **`apairo rerun --sequence`**: an unknown sequence is an error (code 1, "not
+  found") with `--labels` or `--pose` too, instead of logging the whole
+  dataset; the sequence filter now applies in every branch.
+- **Rerun backend**: a colormap that does not return one colour per point
+  (e.g. a single `(3,)` colour) raises a clear `ValueError` whether or not the
+  cloud has NaN points, instead of an obscure `IndexError` only with NaN.
+- **Open3D `Pipeline`**: a `FramePreprocessor` now finds the points and labels
+  under the viewer's `ViewConfig.point_key` / `label_key` (new `point_key` /
+  `label_key` arguments of `Pipeline.run`), not only under the literal `lidar`
+  / `labels`.
+
 ## 0.1.1
 
 ### Studio

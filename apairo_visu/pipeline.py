@@ -69,12 +69,14 @@ def _run_preprocessor(
     pts: np.ndarray,
     labels: np.ndarray | None,
     frame_idx: int,
+    point_key: str = "lidar",
+    label_key: str | None = "labels",
 ) -> np.ndarray | None:
     """Run an apairo ``FramePreprocessor`` step and return its labels output.
 
     Builds a real :class:`apairo.Sample` carrying only the channels the
-    processor declares in ``input_keys`` (mapped from the viewer's ``lidar`` /
-    ``labels`` arrays), then returns its output cast to int64 labels.
+    processor declares in ``input_keys`` (the points under ``point_key`` or
+    ``lidar``, the labels under ``label_key`` or ``labels``), then returns its output cast to int64 labels.
     """
     from apairo import Sample
 
@@ -84,10 +86,10 @@ def _run_preprocessor(
 
     data: dict[str, np.ndarray] = {}
     for key in step.input_keys:
-        if key == "lidar":
-            data["lidar"] = pts
-        elif key == "labels" and labels is not None:
-            data["labels"] = labels
+        if key in ("lidar", point_key):
+            data[key] = pts
+        elif key in ("labels", label_key) and labels is not None:
+            data[key] = labels
     result = call_preprocessor(step, Sample(data=data))
     if result is None:
         return labels
@@ -127,11 +129,17 @@ class Pipeline:
         pts: np.ndarray,
         labels: np.ndarray | None,
         frame_idx: int = 0,
+        point_key: str = "lidar",
+        label_key: str | None = "labels",
     ) -> tuple[np.ndarray, np.ndarray | None]:
-        """Apply every step to ``(pts, labels)`` and return the result."""
+        """Apply every step to ``(pts, labels)`` and return the result.
+
+        *point_key* and *label_key* name the channels a ``FramePreprocessor``
+        finds the points and labels under (``lidar`` / ``labels`` always work).
+        """
         for step in self.steps:
             if is_preprocessor(step):
-                labels = _run_preprocessor(step, pts, labels, frame_idx)
+                labels = _run_preprocessor(step, pts, labels, frame_idx, point_key, label_key)
             elif _accepts_frame_idx(step):
                 pts, labels = step(pts, labels, frame_idx=frame_idx)
             else:

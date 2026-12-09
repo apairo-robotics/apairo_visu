@@ -62,7 +62,7 @@ def _annotation_context(cfg: dict) -> list[rr.ClassDescription]:
             color = tuple(color_map.get(cls_id, [128, 128, 128])),
             label = semantic_map.get(cls_id, str(cls_id)),
         ))
-        for cls_id in sorted(semantic_map.keys())
+        for cls_id in sorted(set(color_map) | set(semantic_map))
     ]
 
 
@@ -362,6 +362,14 @@ def view(
             # per-point label works, not just a known semantic class table.
             class_ids = colors = None
             if labels is not None:
+                if len(labels) and (labels.min() < 0 or labels.max() > np.iinfo(np.uint16).max):
+                    raise ValueError(
+                        f"pipeline {pipe.name!r}, frame {frame_idx}: labels "
+                        f"({pipe.label_key!r}) range from {labels.min()} to "
+                        f"{labels.max()}, but Rerun class ids are 0..65535; "
+                        f"map them into that range first (e.g. send an ignore "
+                        f"value of -1 to a spare id)"
+                    )
                 class_ids = labels.astype(np.uint16)
                 radius = point_radius if point_radius is not None else rr.Radius.ui_points(2.0)
             elif pipe.colormap_fn is not None:
@@ -372,7 +380,13 @@ def view(
             else:
                 colors = np.asarray(_default_colormap(pts))
                 radius = point_radius if point_radius is not None else 0.02
-            if colors is not None and colors.ndim == 2 and len(colors) != len(pts):
+            if colors is not None and colors.ndim != 2:
+                raise ValueError(
+                    f"pipeline {pipe.name!r}, frame {frame_idx}: the colormap "
+                    f"returned an array of shape {colors.shape}; expected one "
+                    f"colour per point, shape ({len(pts)}, 3)"
+                )
+            if colors is not None and len(colors) != len(pts):
                 raise ValueError(
                     f"pipeline {pipe.name!r}, frame {frame_idx}: the colormap "
                     f"returned {len(colors)} colours for {len(pts)} points"
@@ -386,7 +400,7 @@ def view(
                 xyz = xyz[idx]
                 if class_ids is not None:
                     class_ids = class_ids[idx]
-                if colors is not None and colors.ndim == 2:
+                if colors is not None:
                     colors = colors[idx]
 
             # Drop invalid (NaN/inf) returns. Organized clouds (e.g. Ouster) pad

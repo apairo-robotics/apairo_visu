@@ -7,10 +7,11 @@ import * as store from "./store.js";
 import { Viewer } from "./engine/viewer.js";
 import {
   cloudColorMapper, cloudColorValues, cloudFit, columnStats, columnStatsLine,
-  drawCloud, drawHist, drawSource, fmt, imageCanvas, previewKind,
+  drawCloud, drawHist, drawSource, fmt, imageCanvas, metricsTitle, previewKind,
   rasterCanvas, sourceFit, statsLine, uniqueCounts, valuesText,
 } from "./views.js";
-import { majorityColors, voxelize } from "./voxels.js";
+import { seekTrack, shownSequence } from "./seek.js";
+import { cloudOrigin, majorityColors, voxelize } from "./voxels.js";
 
 export const el = (tag, cls, text) => {
   const node = document.createElement(tag);
@@ -367,8 +368,15 @@ const MAX_OUTLINED_CELLS = 40000;
 // occupied one gets outlined, and the cloud can be replaced by one centroid
 // per cell. Returns {points, vox, capped} — what ended up on screen, and what
 // it was cut into.
-function feedCloud3d(viewer, arr, spec) {
+// The origin lives on the panel's 3D instance (``inst.origin``): its hysteresis
+// compares with the previous frame of the same panel only.
+function feedCloud3d(inst, arr, spec) {
+  const viewer = inst.viewer;
   const [n, stride] = arr.shape;
+  // Positions go to the engine in float32: subtract an origin chosen in
+  // doubles so a world-frame cloud keeps its precision (see cloudOrigin).
+  inst.origin = cloudOrigin(arr.data, n, stride, viewSettings.voxelSize, inst.origin);
+  const [ox, oy, oz] = inst.origin.origin;
   const toColor = cloudColorMapper(spec);
   const pos = new Float32Array(n * 3);
   const rgb = new Float32Array(n * 3);
@@ -378,7 +386,7 @@ function feedCloud3d(viewer, arr, spec) {
     const y = Number(arr.data[i * stride + 1]);
     const z = Number(arr.data[i * stride + 2]);
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
-    pos[k * 3] = x; pos[k * 3 + 1] = y; pos[k * 3 + 2] = z;
+    pos[k * 3] = x - ox; pos[k * 3 + 1] = y - oy; pos[k * 3 + 2] = z - oz;
     const c = toColor(spec.values[i]);
     rgb[k * 3] = c[0] / 255; rgb[k * 3 + 1] = c[1] / 255; rgb[k * 3 + 2] = c[2] / 255;
     k++;
@@ -649,6 +657,11 @@ export function dataSpec(binding) {
       // transform nodes, which have no event timeline. Fetched once, cached
       // by the store.
       let track = null;
+      // Sequence runs of the node, to resolve a typed stem in the sequence on
+      // screen (null: the dataset has none).
+      const sequencesOf = async () => {
+        try { return (await store.detailAt(nodeId)).sequences ?? null; } catch { return null; }
+      };
       const loadTrack = async () => {
         if (track !== null) return track;
         try {
@@ -677,18 +690,6 @@ export function dataSpec(binding) {
         const k = posOf(track.indices, globalIndex);
         if (k < 0 || track.indices[k] !== globalIndex) return null;
         return track.stems ? track.stems[k] : String(k);
-      };
-      // The inverse, for what the user types: a stem (000850, or 850 without
-      // the padding nobody types) and, failing that, a plain channel row.
-      const seek = (t, text) => {
-        const numeric = /^\d+$/.test(text);
-        if (t.stems) {
-          const k = t.stems.findIndex((s) => s === text ||
-            (numeric && /^\d+$/.test(s) && Number(s) === Number(text)));
-          if (k >= 0) return k;
-        }
-        if (numeric && Number(text) < t.indices.length) return Number(text);
-        return -1;
       };
       // Zoom state per 2-D stage: null = auto-fit. Survives frame changes so
       // a zoom holds while scrubbing (watch one bush across a sequence);
@@ -850,7 +851,7 @@ export function dataSpec(binding) {
         // engine documents for multi-viewer hosts).
         viewer.flyGate = hasKeys;
         applyViewSettings(viewer);
-        v3d = { host, viewer, framed: false };
+        v3d = { host, viewer, framed: false, origin: null };
         return v3d;
       };
 
@@ -904,7 +905,7 @@ export function dataSpec(binding) {
             stage.appendChild(inst.host);
             inst.viewer.resize(); // the host just got its size from the stage
             const spec = colorSpec();
-            const fed = feedCloud3d(inst.viewer, arr, spec);
+            const fed = feedCloud3d(inst, arr, spec);
             // After setCloud, not before: it rebuilds the ground grid, which
             // would come back visible on every frame otherwise.
             applyViewSettings(inst.viewer);
@@ -1022,6 +1023,7 @@ export function dataSpec(binding) {
           return {
             arr: held.arr,
             index: held.index,
+            frame: held.frame,
             note: ` · ${ahead ? "first" : "held"} (${delta} ${ahead ? "ahead" : "old"})`,
           };
         } catch {
@@ -1048,12 +1050,17 @@ export function dataSpec(binding) {
           const shown = held ? held.index : sample.index;
           const name = nameOf(shown);
           frameInput.value = name ?? String(shown);
+          if (!track) { // synchronous: no per-channel file stems to type
+            frameInput.title = "This panel's frame: the dataset's global frame "
+              + "index. Type one and press Enter to seek.";
+          }
           // The panel's own channel leads (`lidar 000850`); the global index
           // and the sequence follow as context, because the interleaved
           // index is the one thing nobody can act on.
           const head = name != null
             ? `${channel} ${name} · frame ${shown}` : `frame ${shown}`;
-          const seq = sample.frame?.sequence ? ` · ${sample.frame.sequence}` : "";
+          const seqName = shownSequence(sample, held);
+          const seq = seqName ? ` · ${seqName}` : "";
           meta.textContent = arr && arr.shape
             ? `${head}${seq} · ${arr.dtype} · ${arr.shape.join(" × ")}` +
               (arr.fullRows ? ` (showing ${arr.shape[0]} of ${arr.fullRows})` : "") +
@@ -1102,7 +1109,7 @@ export function dataSpec(binding) {
           goTo(Math.max(0, Math.min(Number(text) || 0, (len ?? 1) - 1)));
           return;
         }
-        const k = seek(t, text);
+        const k = seekTrack(t, text, await sequencesOf(), local ?? store.getFrame());
         if (k < 0) { refresh(); return; } // unknown: restore what is shown
         goTo(t.indices[k]);
       };
@@ -1256,7 +1263,7 @@ export function metricsSpec() {
               }
             }
           }
-          panel.body.appendChild(section(`${name} — ${arr.shape.join(" × ")}`, table));
+          panel.body.appendChild(section(metricsTitle(name, arr), table));
         }
       };
 

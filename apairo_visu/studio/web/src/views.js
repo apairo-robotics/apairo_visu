@@ -29,8 +29,14 @@ export function stats(data) {
   return { min: lo, max: hi, mean: sum / n };
 }
 
-const fmt = (v) => (Math.abs(v) >= 1000 || (v !== 0 && Math.abs(v) < 0.01)
-  ? v.toExponential(2) : +v.toFixed(3));
+// Ten significant digits: UTM coordinates, epoch seconds and integer ids stay
+// distinguishable; the exponent form is kept for extreme magnitudes only.
+const fmt = (v) => {
+  if (!Number.isFinite(v)) return String(v);
+  const a = Math.abs(v);
+  if (a !== 0 && (a >= 1e12 || a < 1e-4)) return v.toExponential(6);
+  return +v.toPrecision(10);
+};
 
 /* --------------------------------------------------------------- cloud */
 
@@ -133,7 +139,7 @@ export function drawCloud(canvas, arr, color, view = null, size = 1.7) {
   const toColor = cloudColorMapper(spec);
 
   for (let i = 0; i < n; i++) {
-    const x = arr.data[i * stride], y = arr.data[i * stride + 1];
+    const x = Number(arr.data[i * stride]), y = Number(arr.data[i * stride + 1]);
     if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
     const sx = w / 2 + (x - cx) * scale;
     const sy = h / 2 - (y - cy) * scale; // world y up
@@ -270,8 +276,21 @@ export function drawHist(canvas, arr, accent, muted) {
 
 /* -------------------------------------------------------------- values */
 
+// Raw values are shown exactly (the shortest text that reads back the same
+// double; BigInt ids whole), never rounded: epoch seconds 0.1 s apart and
+// 12-digit ids must stay distinct. A float32 is shown with the fewest digits
+// that read back as the same float32 (0.1, not 0.10000000149011612).
+const f32Text = (v) => {
+  for (let p = 1; p < 9; p++) {
+    const t = +v.toPrecision(p);
+    if (Math.fround(t) === v) return String(t);
+  }
+  return String(+v.toPrecision(9));
+};
+
 export function valuesText(arr) {
-  const vals = Array.from(arr.data, (v) => fmt(Number(v)));
+  const f32 = arr.data instanceof Float32Array;
+  const vals = Array.from(arr.data, (v) => (f32 && Number.isFinite(v) ? f32Text(v) : String(v)));
   return `[${vals.join(", ")}]`;
 }
 
@@ -327,4 +346,13 @@ export function columnStatsLine(arr, col, name) {
   }
   if (!m) return "no finite values";
   return `${name}: min ${fmt(lo)} · mean ${fmt(sum / m)} · max ${fmt(hi)}`;
+}
+
+// Section title of the frame-metrics panel. Above max_points the server
+// sends every n-th row only, so the real shape and the sample size are both
+// named: counts and statistics below are those of the sample.
+export function metricsTitle(name, arr) {
+  const shape = arr.fullRows ? [arr.fullRows, ...arr.shape.slice(1)] : arr.shape;
+  return `${name} — ${shape.join(" × ")}` +
+    (arr.fullRows ? ` (statistics on a sample of ${arr.shape[0]} rows)` : "");
 }
