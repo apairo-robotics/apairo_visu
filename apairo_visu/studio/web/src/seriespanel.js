@@ -258,10 +258,25 @@ export function seriesSpec(binding) {
           : String(Number(colX.value) || 0);
         meta.textContent = `${channel} · loading [${start}, ${stop})…`;
         try {
-          data = await store.api(
-            `/api/node/${nodeId}/series/${encodeURIComponent(channel)}` +
-            `?cols=${cols}&start=${start}&stop=${stop}`);
-          if (mySeq !== seq) return;
+          // The server caps a request: page through [start, stop) until the
+          // whole range is in, dropping out if a newer plot superseded this.
+          let from = start;
+          let merged = null;
+          for (;;) {
+            const page = await store.api(
+              `/api/node/${nodeId}/series/${encodeURIComponent(channel)}` +
+              `?cols=${cols}&start=${from}&stop=${stop}`);
+            if (mySeq !== seq) return;
+            if (!merged) merged = { ...page, cols: { ...page.cols } };
+            else {
+              for (const k of Object.keys(page.cols)) merged.cols[k] = merged.cols[k].concat(page.cols[k]);
+              merged.stop = page.stop;
+            }
+            if (!page.truncated || page.stop <= from) { merged.truncated = false; break; }
+            from = page.stop;
+            meta.textContent = `${channel} · loading [${from}, ${stop})…`;
+          }
+          data = merged;
           stale = false;
           paintControls();
           meta.textContent = `${channel} @ ${nodeLabel} · ${data.stop - data.start} frames`;

@@ -118,3 +118,21 @@ def test_large_values_keep_their_digits(front):
     """Review 2026-12-09: values >= 1000 were shown with 3 significant digits."""
     assert front["values"] == "[448123.45, 448129.87, 1731312001, 1001, 1002]"
     assert "448123.45" in front["stats"] and "448126.66" in front["stats"]
+
+
+def test_held_frames_are_not_all_kept(tmp_path):
+    """Review 2026-12-09: sampleOne cached every held frame for the session."""
+    script = tmp_path / "store.mjs"
+    script.write_text("""
+globalThis.location = { search: "" };
+let calls = 0;
+globalThis.fetch = async () => { calls++; return { ok: true, json: async () => ({ channels: {} }) }; };
+const { sampleOne } = await import(%s);
+await sampleOne("n0", 1, "lidar");
+await sampleOne("n0", 1, "lidar");   // same frame: served from the cache
+await sampleOne("n0", 2, "lidar");   // another held frame replaces it
+await sampleOne("n0", 1, "lidar");
+console.log(calls);
+""" % json.dumps((SRC / "store.js").as_uri()))
+    run = subprocess.run([node, str(script)], capture_output=True, text=True, check=True)
+    assert run.stdout.strip() == "3"
