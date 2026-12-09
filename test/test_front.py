@@ -73,6 +73,10 @@ out.cloudPoints = cloud.rects.length;
 // values >= 1000 keep their digits
 out.values = views.valuesText({ data: new Float64Array([448123.45, 448129.87, 1731312001, 1001, 1002]) });
 out.stats = views.statsLine({ data: new Float64Array([448123.45, 448129.87]) });
+out.title = [
+  views.metricsTitle("lidar", { shape: [150000, 4], fullRows: 300000 }),
+  views.metricsTitle("imu", { shape: [6], fullRows: null }),
+];
 console.log(JSON.stringify(out));
 """
 
@@ -211,3 +215,10 @@ console.log(JSON.stringify({ xs: xs.size, cells: voxelize(pos, n, 0.1).cells, lo
     out = json.loads(run.stdout)
     assert out["xs"] == 200 and out["cells"] == 1600
     assert out["local"] == [0, 0, 0]
+
+
+def test_metrics_title_names_the_real_shape_and_the_sample(front):
+    """Review 2026-12-09: frame metrics showed the decimated shape as the frame's."""
+    assert front["title"][0] == (
+        "lidar — 300000 × 4 (statistics on a sample of 150000 rows)")
+    assert front["title"][1] == "imu — 6"

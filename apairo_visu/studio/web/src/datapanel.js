@@ -7,7 +7,7 @@ import * as store from "./store.js";
 import { Viewer } from "./engine/viewer.js";
 import {
   cloudColorMapper, cloudColorValues, cloudFit, columnStats, columnStatsLine,
-  drawCloud, drawHist, drawSource, fmt, imageCanvas, previewKind,
+  drawCloud, drawHist, drawSource, fmt, imageCanvas, metricsTitle, previewKind,
   rasterCanvas, sourceFit, statsLine, uniqueCounts, valuesText,
 } from "./views.js";
 import { seekTrack, shownSequence } from "./seek.js";
@@ -1261,7 +1261,7 @@ export function metricsSpec() {
               }
             }
           }
-          panel.body.appendChild(section(`${name} — ${arr.shape.join(" × ")}`, table));
+          panel.body.appendChild(section(metricsTitle(name, arr), table));
         }
       };
 

@@ -334,3 +334,12 @@ export function columnStatsLine(arr, col, name) {
   if (!m) return "no finite values";
   return `${name}: min ${fmt(lo)} · mean ${fmt(sum / m)} · max ${fmt(hi)}`;
 }
+
+// Section title of the frame-metrics panel. Above max_points the server
+// sends every n-th row only, so the real shape and the sample size are both
+// named: counts and statistics below are those of the sample.
+export function metricsTitle(name, arr) {
+  const shape = arr.fullRows ? [arr.fullRows, ...arr.shape.slice(1)] : arr.shape;
+  return `${name} — ${shape.join(" × ")}` +
+    (arr.fullRows ? ` (statistics on a sample of ${arr.shape[0]} rows)` : "");
+}
