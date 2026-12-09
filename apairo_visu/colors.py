@@ -40,20 +40,36 @@ def auto_color_map(num_classes: int) -> dict[int, list[int]]:
     return {i: [int(c * 255) for c in cmap(i % 20)[:3]] for i in range(num_classes)}
 
 
+_NAN_COLOR = 0.5  # neutral grey for a non-finite value
+
+
 def height_colors(z: np.ndarray) -> np.ndarray:
     """Map Z coordinates to (N, 3) float64 viridis colors."""
     import matplotlib.pyplot as plt
 
-    z_min, z_max = z.min(), z.max()
-    span = z_max - z_min
-    norm = (z - z_min) / span if span > 0 else np.zeros_like(z)
-    cmap = plt.get_cmap("viridis")
-    return cmap(norm)[:, :3]
+    z = np.asarray(z, dtype=np.float64)
+    finite = np.isfinite(z)
+    norm = np.zeros_like(z)
+    if finite.any():
+        z_min, z_max = z[finite].min(), z[finite].max()
+        span = z_max - z_min
+        if span > 0:
+            norm[finite] = (z[finite] - z_min) / span
+    colors = plt.get_cmap("viridis")(norm)[:, :3]
+    colors[~finite] = _NAN_COLOR  # non-finite values do not set the scale
+    return colors
 
 
 def intensity_colors(intensity: np.ndarray) -> np.ndarray:
     """Map intensity values to (N, 3) float64 grayscale."""
-    i_min, i_max = intensity.min(), intensity.max()
-    span = i_max - i_min
-    norm = (intensity - i_min) / span if span > 0 else np.zeros_like(intensity)
-    return np.stack([norm, norm, norm], axis=1).astype(np.float64)
+    intensity = np.asarray(intensity, dtype=np.float64)
+    finite = np.isfinite(intensity)
+    norm = np.zeros_like(intensity)
+    if finite.any():
+        i_min, i_max = intensity[finite].min(), intensity[finite].max()
+        span = i_max - i_min
+        if span > 0:
+            norm[finite] = (intensity[finite] - i_min) / span
+    colors = np.stack([norm, norm, norm], axis=1)
+    colors[~finite] = _NAN_COLOR
+    return colors

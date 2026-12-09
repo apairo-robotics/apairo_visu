@@ -323,3 +323,15 @@ def test_inference_view_shows_the_chain_it_runs():
     ids = {n.label: n.id for n in spec.nodes}
     assert any(e.src == ids["halve"] and e.dst == ids["InferenceView"]
                for e in spec.edges)
+
+
+@pytest.mark.parametrize("suffix", [".svg", ".html", ".dot", ".mmd"])
+def test_export_writes_utf8_whatever_the_locale(tmp_path, suffix):
+    """Review 2026-12-09: files were written in the locale encoding while the
+    SVG declares UTF-8 (a long parameter is cut with an ellipsis)."""
+    spec = graph.GraphSpec(
+        nodes=[graph.Node("n0", "dataset", "ArrayDataset", {"root": "caméra " + "x" * 80})],
+        edges=[],
+    )
+    out = graph.export(spec, tmp_path / f"g{suffix}")
+    assert "caméra" in out.read_bytes().decode("utf-8")

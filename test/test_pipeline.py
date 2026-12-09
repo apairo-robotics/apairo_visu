@@ -133,3 +133,20 @@ def test_frame_idx_reaches_a_step_taking_kwargs():
 
     Pipeline("p", [kw]).run(np.zeros((2, 3)), None, frame_idx=3)
     assert seen == {"frame_idx": 3}
+
+
+def test_preprocessor_receives_the_channels_under_the_viewer_keys():
+    """Review 2026-12-09: only the literal keys 'lidar' and 'labels' were given
+    to a FramePreprocessor, so input_keys=['velodyne'] raised KeyError."""
+    from apairo import FramePreprocessor
+
+    class Positive(FramePreprocessor):
+        output_key = "positive"
+        input_keys = ["velodyne"]
+
+        def __call__(self, sample):
+            return (sample.data["velodyne"][:, 0] > 0).astype(np.int64)
+
+    pts = np.array([[-1, 0, 0], [2, 0, 0]], dtype=np.float32)
+    _, labels = Pipeline("p", [Positive()]).run(pts, None, point_key="velodyne")
+    np.testing.assert_array_equal(labels, [0, 1])

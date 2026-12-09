@@ -73,7 +73,7 @@ apairo_visu.LidarViewer.launch(ds, label_cfg=label_cfg)
 
 ## Auto-coloring
 
-When `label_cfg=None`, the viewer auto-generates 32 distinct colours using matplotlib's `tab20` colormap. Class names are shown as their integer IDs. This is useful for exploring unlabeled or custom datasets.
+When `label_cfg=None`, the viewer gives each class id a colour from matplotlib's `tab20` colormap (20 colours, reused cyclically: id `i` always gets colour `i % 20`, whatever the frame). Class names are shown as their integer IDs. This is useful for exploring unlabeled or custom datasets.
 
 ```python
 apairo_visu.LidarViewer.launch(ds)   # no label_cfg -> auto colors

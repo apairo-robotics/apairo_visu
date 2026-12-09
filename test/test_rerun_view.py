@@ -125,3 +125,46 @@ def test_labels_of_the_wrong_length_are_an_error(tmp_path):
 
     with pytest.raises(ValueError, match="99 labels"):
         view(Mismatched(), save=str(tmp_path / "rec.rrd"), pipelines=[Pipeline("p")])
+
+
+@pytest.mark.parametrize("bad", [-1, 70000])
+def test_labels_outside_the_class_id_range_are_an_error(tmp_path, bad):
+    """Review 2026-12-09: labels went through astype(uint16), so -1 became
+    65535 and 70000 became class 4464."""
+    class Ignored(_Scalars):
+        def __getitem__(self, i):
+            sample = super().__getitem__(i)
+            sample.data["labels"] = np.array([bad] + [0] * 99)
+            return sample
+
+    with pytest.raises(ValueError, match="0..65535"):
+        view(Ignored(), save=str(tmp_path / "rec.rrd"), pipelines=[Pipeline("p")])
+
+
+def test_the_annotation_context_keeps_colours_of_ids_semantic_map_lacks():
+    """Review 2026-12-09: a colour of color_map for an id absent from
+    semantic_map (or a config with color_map only) was dropped."""
+    cfg = {"color_map": {0: [255, 0, 0], 1: [0, 255, 0], 2: [0, 0, 255]},
+           "semantic_map": {0: "road"}}
+    infos = {c.info.id: c.info for c in rerun_viewer._annotation_context(cfg)}
+    assert sorted(infos) == [0, 1, 2]
+    assert infos[2].label.value == "2"
+    assert infos[2].color.rgba == 0x0000FFFF  # the blue of color_map, not an automatic colour
+
+
+def test_a_single_colour_is_an_error_with_or_without_nan_points(tmp_path):
+    """Review 2026-12-09: a colormap returning one (3,) colour passed on a clean
+    cloud and raised an obscure IndexError once a point was NaN."""
+    class WithNaN(_Scalars):
+        def __getitem__(self, i):
+            sample = super().__getitem__(i)
+            sample.data["lidar"][:10] = np.nan
+            return sample
+
+    def single(pts):
+        return np.array([190, 192, 196], np.uint8)
+
+    for ds in (_Scalars(), WithNaN()):
+        with pytest.raises(ValueError, match="one colour per point"):
+            view(ds, save=str(tmp_path / "rec.rrd"),
+                 pipelines=[Pipeline("p", label_key=None, colormap_fn=single)])
