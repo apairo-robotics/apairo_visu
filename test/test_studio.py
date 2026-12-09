@@ -1036,3 +1036,39 @@ def test_cli_sync_on_unknown_channel_errors(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(studio, "launch", lambda *ds, **kw: pytest.fail("launched"))
     assert cli.main([str(tmp_path), "--sync", "lidarr", "--no-browser"]) == 1
     assert "cannot synchronize on 'lidarr'" in capsys.readouterr().err
+
+
+def test_big_endian_channel_is_sent_as_an_array():
+    """Review 2026-12-09: /sample sent a big-endian channel as a repr."""
+    from apairo_visu.studio.protocol import encode_channels
+
+    out = encode_channels({"c": np.arange(3, dtype=">f4")}, 10)
+    assert out["c"]["dtype"] == "float32" and out["c"]["shape"] == [3]
+
+
+class VaryingCloud(ArrayDataset):
+    """Radar-like (N, 4) clouds whose point count varies per frame."""
+
+    COUNTS = [40, 12, 30, 8]
+
+    def __init__(self):
+        self._set_keys(["radar"])
+
+    def __len__(self):
+        return len(self.COUNTS)
+
+    def _load(self, idx):
+        from apairo.core.sample import Sample
+
+        pts = np.zeros((self.COUNTS[idx], 4), np.float32)
+        pts[:, 0] = np.linspace(10, 30, self.COUNTS[idx])
+        return Sample(data={"radar": pts})
+
+
+def test_series_reads_a_small_cloud_as_a_cloud():
+    """Review 2026-12-09: a cloud under 17 points was read as a matrix."""
+    reg = StudioRegistry([VaryingCloud()])
+    node_id = reg.spec.nodes[0].id
+    result = reg.series(node_id, "radar", [0, 7])
+    assert result["cols"]["0"] == pytest.approx([20.0] * 4)
+    assert result["cols"]["7"] == [None] * 4

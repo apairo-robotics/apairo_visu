@@ -29,8 +29,14 @@ export function stats(data) {
   return { min: lo, max: hi, mean: sum / n };
 }
 
-const fmt = (v) => (Math.abs(v) >= 1000 || (v !== 0 && Math.abs(v) < 0.01)
-  ? v.toExponential(2) : +v.toFixed(3));
+// Ten significant digits: UTM coordinates, epoch seconds and integer ids stay
+// distinguishable; the exponent form is kept for extreme magnitudes only.
+const fmt = (v) => {
+  if (!Number.isFinite(v)) return String(v);
+  const a = Math.abs(v);
+  if (a !== 0 && (a >= 1e12 || a < 1e-4)) return v.toExponential(6);
+  return +v.toPrecision(10);
+};
 
 /* --------------------------------------------------------------- cloud */
 
@@ -133,7 +139,7 @@ export function drawCloud(canvas, arr, color, view = null, size = 1.7) {
   const toColor = cloudColorMapper(spec);
 
   for (let i = 0; i < n; i++) {
-    const x = arr.data[i * stride], y = arr.data[i * stride + 1];
+    const x = Number(arr.data[i * stride]), y = Number(arr.data[i * stride + 1]);
     if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
     const sx = w / 2 + (x - cx) * scale;
     const sy = h / 2 - (y - cy) * scale; // world y up

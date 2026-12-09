@@ -62,6 +62,17 @@ for (const [name, value] of [["imageUnit", 0.8], ["image255", 204]]) {
   views.drawImage(c, decodeArray(enc(new Float32Array(12).fill(value), "float32", [2, 2, 3])));
   out[name] = Array.from(c.ctx.img.data.slice(0, 4));
 }
+
+// int64 (N, 2) cloud in the bird's-eye view: every point is drawn
+const pts = new BigInt64Array(200);
+for (let i = 0; i < 100; i++) { pts[2 * i] = BigInt(i); pts[2 * i + 1] = BigInt(2 * i); }
+const cloud = fakeCanvas();
+views.drawCloud(cloud, decodeArray(enc(pts, "int64", [100, 2])), 0);
+out.cloudPoints = cloud.rects.length;
+
+// values >= 1000 keep their digits
+out.values = views.valuesText({ data: new Float64Array([448123.45, 448129.87, 1731312001, 1001, 1002]) });
+out.stats = views.statsLine({ data: new Float64Array([448123.45, 448129.87]) });
 console.log(JSON.stringify(out));
 """
 
@@ -96,3 +107,14 @@ def test_an_unknown_dtype_is_refused_not_read_as_bytes(front):
 def test_float_images_in_unit_range_are_scaled(front):
     assert front["imageUnit"] == [204, 204, 204, 255]
     assert front["image255"] == [204, 204, 204, 255]
+
+
+def test_int64_clouds_are_drawn_in_the_top_view(front):
+    """Review 2026-12-09: an int64 cloud drew no point, without error."""
+    assert front["cloudPoints"] == 100
+
+
+def test_large_values_keep_their_digits(front):
+    """Review 2026-12-09: values >= 1000 were shown with 3 significant digits."""
+    assert front["values"] == "[448123.45, 448129.87, 1731312001, 1001, 1002]"
+    assert "448123.45" in front["stats"] and "448126.66" in front["stats"]

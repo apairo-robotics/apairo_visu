@@ -265,6 +265,7 @@ class StudioRegistry:
         except Exception:
             pass
         values: dict[int, list] = {c: [] for c in cols}
+        flat = self._series_flat(ds, channel)
         for i in range(start, stop):
             try:
                 frame = np.asarray(src[i].data[channel])
@@ -273,7 +274,7 @@ class StudioRegistry:
                     values[c].append(None)
                 continue
             for c in cols:
-                values[c].append(self._reduce(frame, c))
+                values[c].append(self._reduce(frame, c, flat))
         return {
             "start": start,
             "stop": stop,
@@ -564,15 +565,33 @@ class StudioRegistry:
         except Exception:
             return None
 
+    def _series_flat(self, ds, channel: str) -> bool | None:
+        """Whether *channel* is a small matrix (index into ``a.flat``).
+
+        Decided once per channel from the channel table, as the front does
+        (``componentOptions``), so a cloud whose point count dips under 16
+        is not read as a matrix mid-series. ``None``: shape unknown, each
+        frame decides.
+        """
+        for row in self._channels(ds):
+            if row.get("key") == channel:
+                shape = row.get("shape")
+                if shape is None:
+                    return None
+                return len(shape) == 2 and shape[0] <= 16 and shape[0] * shape[1] <= 64
+        return None
+
     @staticmethod
-    def _reduce(a: np.ndarray, c: int) -> float | None:
+    def _reduce(a: np.ndarray, c: int, flat: bool | None = None) -> float | None:
         try:
+            if flat is None:
+                flat = a.ndim == 2 and a.shape[0] <= 16
             if a.ndim == 1:
                 val = float(a[c]) if 0 <= c < a.shape[0] else None
-            elif a.ndim == 2 and a.shape[0] <= 16:
+            elif a.ndim == 2 and flat:
                 val = float(a.flat[c]) if 0 <= c < a.size else None
             elif a.ndim == 2:
-                col = a[:, min(c, a.shape[1] - 1)].astype(np.float64)
+                col = a[:, c].astype(np.float64) if 0 <= c < a.shape[1] else np.empty(0)
                 col = col[np.isfinite(col)]
                 val = float(col.mean()) if col.size else None
             else:
