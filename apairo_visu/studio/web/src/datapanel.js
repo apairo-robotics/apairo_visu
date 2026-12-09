@@ -10,6 +10,7 @@ import {
   drawCloud, drawHist, drawSource, fmt, imageCanvas, previewKind,
   rasterCanvas, sourceFit, statsLine, uniqueCounts, valuesText,
 } from "./views.js";
+import { seekTrack, shownSequence } from "./seek.js";
 import { majorityColors, voxelize } from "./voxels.js";
 
 export const el = (tag, cls, text) => {
@@ -649,6 +650,11 @@ export function dataSpec(binding) {
       // transform nodes, which have no event timeline. Fetched once, cached
       // by the store.
       let track = null;
+      // Sequence runs of the node, to resolve a typed stem in the sequence on
+      // screen (null: the dataset has none).
+      const sequencesOf = async () => {
+        try { return (await store.detailAt(nodeId)).sequences ?? null; } catch { return null; }
+      };
       const loadTrack = async () => {
         if (track !== null) return track;
         try {
@@ -677,18 +683,6 @@ export function dataSpec(binding) {
         const k = posOf(track.indices, globalIndex);
         if (k < 0 || track.indices[k] !== globalIndex) return null;
         return track.stems ? track.stems[k] : String(k);
-      };
-      // The inverse, for what the user types: a stem (000850, or 850 without
-      // the padding nobody types) and, failing that, a plain channel row.
-      const seek = (t, text) => {
-        const numeric = /^\d+$/.test(text);
-        if (t.stems) {
-          const k = t.stems.findIndex((s) => s === text ||
-            (numeric && /^\d+$/.test(s) && Number(s) === Number(text)));
-          if (k >= 0) return k;
-        }
-        if (numeric && Number(text) < t.indices.length) return Number(text);
-        return -1;
       };
       // Zoom state per 2-D stage: null = auto-fit. Survives frame changes so
       // a zoom holds while scrubbing (watch one bush across a sequence);
@@ -1022,6 +1016,7 @@ export function dataSpec(binding) {
           return {
             arr: held.arr,
             index: held.index,
+            frame: held.frame,
             note: ` · ${ahead ? "first" : "held"} (${delta} ${ahead ? "ahead" : "old"})`,
           };
         } catch {
@@ -1048,12 +1043,17 @@ export function dataSpec(binding) {
           const shown = held ? held.index : sample.index;
           const name = nameOf(shown);
           frameInput.value = name ?? String(shown);
+          if (!track) { // synchronous: no per-channel file stems to type
+            frameInput.title = "This panel's frame: the dataset's global frame "
+              + "index. Type one and press Enter to seek.";
+          }
           // The panel's own channel leads (`lidar 000850`); the global index
           // and the sequence follow as context, because the interleaved
           // index is the one thing nobody can act on.
           const head = name != null
             ? `${channel} ${name} · frame ${shown}` : `frame ${shown}`;
-          const seq = sample.frame?.sequence ? ` · ${sample.frame.sequence}` : "";
+          const seqName = shownSequence(sample, held);
+          const seq = seqName ? ` · ${seqName}` : "";
           meta.textContent = arr && arr.shape
             ? `${head}${seq} · ${arr.dtype} · ${arr.shape.join(" × ")}` +
               (arr.fullRows ? ` (showing ${arr.shape[0]} of ${arr.fullRows})` : "") +
@@ -1102,7 +1102,7 @@ export function dataSpec(binding) {
           goTo(Math.max(0, Math.min(Number(text) || 0, (len ?? 1) - 1)));
           return;
         }
-        const k = seek(t, text);
+        const k = seekTrack(t, text, await sequencesOf(), local ?? store.getFrame());
         if (k < 0) { refresh(); return; } // unknown: restore what is shown
         goTo(t.indices[k]);
       };

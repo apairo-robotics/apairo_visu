@@ -136,3 +136,39 @@ console.log(calls);
 """ % json.dumps((SRC / "store.js").as_uri()))
     run = subprocess.run([node, str(script)], capture_output=True, text=True, check=True)
     assert run.stdout.strip() == "3"
+
+
+def _seek_run(tmp_path, body):
+    script = tmp_path / "seek.mjs"
+    script.write_text(
+        "const { seekTrack, shownSequence } = await import(%s);\n%s"
+        % (json.dumps((SRC / "seek.js").as_uri()), body))
+    run = subprocess.run([node, str(script)], capture_output=True, text=True, check=True)
+    return json.loads(run.stdout)
+
+
+def test_typed_stem_resolves_in_the_displayed_sequence(tmp_path):
+    """Review 2026-12-09: a typed stem jumped to the first sequence holding it."""
+    out = _seek_run(tmp_path, """
+const seqs = [{ id: "seq_a", start: 0, stop: 6 }, { id: "seq_b", start: 6, stop: 12 }];
+const t = { indices: [0, 1, 2, 6, 7, 8], stems: ["000001", "000002", "000003", "000001", "000002", "000003"] };
+console.log(JSON.stringify([
+  seekTrack(t, "000003", seqs, 7),   // on seq_b
+  seekTrack(t, "000003", seqs, 1),   // on seq_a
+  seekTrack(t, "3", null, null),     // no sequences: first match
+  seekTrack(t, "000009", seqs, 7),
+]));
+""")
+    assert out == [5, 2, 2, -1]
+
+
+def test_held_scan_is_named_with_its_own_sequence(tmp_path):
+    """Review 2026-12-09: a held scan carried the current frame's sequence."""
+    out = _seek_run(tmp_path, """
+const sample = { frame: { sequence: "seq_b" } };
+console.log(JSON.stringify([
+  shownSequence(sample, { frame: { sequence: "seq_a" } }),
+  shownSequence(sample, null),
+]));
+""")
+    assert out == ["seq_a", "seq_b"]
