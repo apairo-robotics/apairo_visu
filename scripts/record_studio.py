@@ -43,6 +43,7 @@ def near(cloud):
 def serve(port: int) -> None:
     """The served pipeline; run from the folder that holds ``mini_tartan``."""
     import apairo
+
     from apairo_visu import studio
 
     ds = apairo.RawDataset("mini_tartan").synchronize(reference="velodyne_0")
@@ -115,7 +116,7 @@ class Film:
 def tour(film: Film) -> int:
     """The graph, a node, its channels, a cloud; returns the poster frame."""
     page = film.page
-    node = lambda text: page.locator("[data-node]", has_text=text).last  # noqa: E731
+    node = lambda text: page.locator("[data-node]", has_text=text).last
     film._cursor(*film.at)
     film.hold(2.0)
     film.click(node("near"))  # the transform: what it is and does
