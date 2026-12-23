@@ -26,7 +26,8 @@
 - Rerun: `KeyColormap` raises on a key the sample lacks instead of colouring by
   x.
 - `--max-points` and `--every` below 1 are refused on the command line.
-- The wheel ships the provenance note of the vendored 3D engine.
+- The wheel ships the provenance note of the vendored 3D engine, and the
+  licence of the vendored three.js (MIT, r160).
 
 ### Found in a browser
 

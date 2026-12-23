@@ -8,6 +8,7 @@ import json
 import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -507,3 +508,14 @@ await new Promise((r) => setTimeout(r, 150));
 console.log(JSON.stringify(panel.body.children[1].children.map((k) => k.textContent)));
 """)
     assert out == ["Error: /api/node/n0/sample/0 -> HTTP 422: ValueError: bad calibration"]
+
+
+def test_vendored_code_ships_its_licence():
+    """three.js is MIT: its copyright and permission notice travel with it."""
+    project = SRC.parents[3]
+    listed = tomllib.loads((project / "pyproject.toml").read_text(encoding="utf-8"))
+    package_data = listed["tool"]["setuptools"]["package-data"]["apairo_visu"]
+    for library in (SRC.parent / "vendor").iterdir():
+        licence = library / "LICENSE"
+        assert "Permission is hereby granted" in licence.read_text(encoding="utf-8")
+        assert licence.relative_to(project / "apairo_visu").as_posix() in package_data
