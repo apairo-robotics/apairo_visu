@@ -29,6 +29,7 @@ import numpy as np
 
 import apairo
 
+from apairo_visu._cli_types import positive_int
 from apairo_visu.rerun import ColumnColormap, ImageChannel, Pipeline, load_label_config, red_blue, view
 
 # --label-config default per --as: the profiled datasets each have one
@@ -245,7 +246,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--as", dest="as_", metavar="CLASS", choices=list(_DATASETS),
                    default="RawDataset",
                    help="dataset class to load with (default: RawDataset)")
-    p.add_argument("--every", type=int, default=1, help="log every Nth frame")
+    p.add_argument("--every", type=positive_int, default=1, help="log every Nth frame")
     p.add_argument("--start", default=None,
                    help="first frame: an integer position (e.g. 100) or a fraction "
                         "of the sequence as a float in [0,1] (e.g. 0.5). Overrides --idx.")
@@ -254,7 +255,7 @@ def _build_parser() -> argparse.ArgumentParser:
                         "(e.g. 0.8). Default: end of the sequence.")
     p.add_argument("--idx", type=int, default=0,
                    help="first frame position (legacy alias of --start)")
-    p.add_argument("--max-points", type=int, default=None, dest="max_points",
+    p.add_argument("--max-points", type=positive_int, default=None, dest="max_points",
                    help="subsample each cloud to at most this many points")
     p.add_argument("--point-radius", type=float, default=None, dest="point_radius",
                    help="world-space radius for all logged points")
