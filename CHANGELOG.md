@@ -6,6 +6,28 @@
 
 - `apairo rerun` without the `[rerun]` extra prints the command that installs it, instead of a `ModuleNotFoundError` traceback. The subcommand is listed as soon as apairo-visu is installed (`pip install "apairo[visu]"` included), so it is the first thing a new user meets.
 
+### Found by a second review
+
+- Studio: the series panel shows values separated by gaps (a channel of an
+  asynchronous dataset drew nothing).
+- Studio: a restored layout takes each panel's length from the server, and
+  drops a panel whose node or channel is no longer served.
+- Studio: an (N, 1) per-point channel opens as a histogram, not as a scatter of
+  each value against the next one.
+- Studio: a loader or transform that raises is reported with its message
+  (HTTP 422, and `error` in a series) instead of a bare 500 or empty values.
+- Studio: on a concatenation, the frame header and the list panel name a
+  sequence as the sequences table does, and rows restart at each repeat.
+- Studio: reopening the pipeline graph no longer stacks zoom and click
+  handlers.
+- Studio: the URL printed and opened for an IPv6 `--host` is bracketed.
+- Open3D viewer: NaN non-returns no longer blank the camera or the top view,
+  and hovering picks only among drawn points.
+- Rerun: `KeyColormap` raises on a key the sample lacks instead of colouring by
+  x.
+- `--max-points` and `--every` below 1 are refused on the command line.
+- The wheel ships the provenance note of the vendored 3D engine.
+
 ### Found by the review of 2026-12-09
 
 - Studio: the frame-metrics panel names the frame's real shape and says its

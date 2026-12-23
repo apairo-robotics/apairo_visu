@@ -61,6 +61,7 @@ apairo_visu = [
     "studio/web/*.css",
     "studio/web/src/*.js",
     "studio/web/src/engine/*.js",
+    "studio/web/src/engine/PROVENANCE",
     "studio/web/vendor/three/*.js",
     "studio/web/vendor/three/addons/controls/*.js",
 ]
