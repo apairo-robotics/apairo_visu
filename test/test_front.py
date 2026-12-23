@@ -5,6 +5,7 @@ Node can load them as shipped; a recording stand-in replaces the canvas.
 """
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -306,10 +307,10 @@ export const tick = () => new Promise((r) => setTimeout(r, 30));
 """
 
 
-def _app_run(tmp_path, body):
+def _app_run(tmp_path, body, viewer="export class Viewer {}\n"):
     src = tmp_path / "src"
     shutil.copytree(SRC, src)
-    (src / "engine" / "viewer.js").write_text("export class Viewer {}\n")
+    (src / "engine" / "viewer.js").write_text(viewer)
     (tmp_path / "dom.mjs").write_text(DOM)
     (tmp_path / "package.json").write_text('{"type": "module"}')
     script = tmp_path / "app.mjs"
@@ -412,3 +413,97 @@ def test_a_column_vector_is_not_read_as_a_cloud(front):
     """An (N, 1) per-point channel was drawn as points (v[i], v[i+1])."""
     assert front["columnKind"] == "hist"
     assert "needs 2 columns" in front["columnCloud"]
+
+
+# A viewer that records what became of it; every other call does nothing.
+VIEWER = """
+export const made = [];
+export class Viewer {
+  constructor() {
+    const self = { disposed: false, released: false };
+    made.push(self);
+    return new Proxy(self, { get: (t, k) => {
+      if (k === "renderer") return { forceContextLoss() { t.released = true; } };
+      if (k === "dispose") return () => { t.disposed = true; };
+      if (k === "grid" || k === "voxelGrid") return null;
+      return k in t ? t[k] : () => {};
+    } });
+  }
+}
+"""
+
+
+def _cloud_panel(tmp_path, body):
+    """A 3D data panel whose sample arrives when ``answer()`` is called."""
+    return _app_run(tmp_path, """
+const data = Buffer.from(new Float32Array(60).buffer).toString("base64");
+let answer;
+const gate = new Promise((r) => { answer = r; });
+globalThis.fetch = async (url) => {
+  if (url.includes("/sample/")) await gate;
+  const body = url.includes("/sample/")
+    ? { index: 0, len: 4, channels: { c: { dtype: "float32", shape: [20, 3], data } } }
+    : { indices: [] };
+  return { ok: true, json: async () => body };
+};
+const { made } = await import("./src/engine/viewer.js");
+const { dataSpec } = await import("./src/datapanel.js");
+const panel = { key: "data:n0:c", el: node("section"), body: node("div"), controls: node("div") };
+dataSpec({ nodeId: "n0", nodeLabel: "x", channel: "c", len: 4 }).build(panel);
+panel.controls.children[0].value = "auto";
+""" + body, viewer=VIEWER)
+
+
+def test_a_3d_panel_closed_while_loading_builds_no_viewer(tmp_path):
+    """The sample arrived after the close and built a viewer (WebGL context,
+    window listeners) that nothing disposed."""
+    out = _cloud_panel(tmp_path, """
+await tick();
+panel.onRemove();
+answer();
+await tick();
+console.log(JSON.stringify(made));
+""")
+    assert out == []
+
+
+def test_closing_a_3d_panel_releases_its_webgl_context(tmp_path):
+    """``dispose()`` keeps the context until garbage collection: past the
+    browser's limit (16) the oldest one, a panel still open, went blank."""
+    out = _cloud_panel(tmp_path, """
+answer();
+await tick();
+panel.onRemove();
+console.log(JSON.stringify(made));
+""")
+    assert out == [{"disposed": True, "released": True}]
+
+
+def test_the_hidden_attribute_wins_over_class_rules():
+    """``.settings-pop`` and ``.opt`` set ``display: flex``, which beats the
+    ``hidden`` attribute: the view settings were open on every data panel."""
+    css = (SRC.parent / "style.css").read_text()
+    assert re.search(r"\[hidden\]\s*\{\s*display:\s*none\s*!important", css)
+
+
+def test_a_resize_keeps_the_server_reason_on_screen(tmp_path):
+    """The stage is redrawn when its box changes (once right after it opens):
+    that replaced the reason of a failed sample by "no data"."""
+    out = _app_run(tmp_path, """
+let resized;
+globalThis.ResizeObserver = class {
+  constructor(f) { resized = f; } observe() {} disconnect() {}
+};
+globalThis.fetch = async (url) => url.includes("/sample/")
+  ? { ok: false, status: 422, json: async () => ({ detail: "ValueError: bad calibration" }) }
+  : { ok: true, json: async () => ({ indices: [] }) };
+const { dataSpec } = await import("./src/datapanel.js");
+const panel = { key: "data:n0:c", el: node("section"), body: node("div"), controls: node("div") };
+dataSpec({ nodeId: "n0", nodeLabel: "x", channel: "c", len: 4 }).build(panel);
+panel.controls.children[0].value = "auto";
+await tick();
+resized();
+await new Promise((r) => setTimeout(r, 150));
+console.log(JSON.stringify(panel.body.children[1].children.map((k) => k.textContent)));
+""")
+    assert out == ["Error: /api/node/n0/sample/0 -> HTTP 422: ValueError: bad calibration"]

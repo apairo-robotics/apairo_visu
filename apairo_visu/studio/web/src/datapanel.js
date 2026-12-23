@@ -651,6 +651,9 @@ export function dataSpec(binding) {
       });
 
       let arr = null;
+      // Why the last sample could not be read, or null: a redraw (resize, mode
+      // change) must keep it on screen.
+      let failure = null;
       // Channels of the current sample: the color select offers per-point
       // siblings (labels) and cloudColorValues resolves them.
       let chans = null;
@@ -844,7 +847,13 @@ export function dataSpec(binding) {
       let v3dTimer = null;
       const drop3d = () => {
         if (v3dTimer) { clearTimeout(v3dTimer); v3dTimer = null; }
-        if (v3d) { v3d.viewer.dispose(); v3d = null; }
+        if (v3d) {
+          v3d.viewer.dispose();
+          // dispose() keeps the context until garbage collection, and past
+          // the browser's limit the oldest one -- a panel still open -- goes.
+          v3d.viewer.renderer.forceContextLoss();
+          v3d = null;
+        }
       };
       const ensure3d = () => {
         if (v3d) return v3d;
@@ -901,6 +910,7 @@ export function dataSpec(binding) {
         gearBtn.hidden = kind !== "cloud" && kind !== "cloud3d";
         if (gearBtn.hidden) { settings.hidden = true; gearBtn.classList.remove("primed"); }
         bgrBtn.hidden = kind !== "image";
+        if (failure) { stage.appendChild(el("div", "error", failure)); return; }
         if (!arr) { stage.appendChild(el("div", "placeholder", "no data")); return; }
         if (arr.repr !== undefined) { stage.appendChild(el("div", "chan-values", arr.repr)); return; }
         try {
@@ -1046,6 +1056,7 @@ export function dataSpec(binding) {
             held = await holdLast(sample);
           }
           if (mySeq !== refreshSeq) return;
+          failure = null;
           arr = sample.channels[channel] ?? held?.arr ?? null;
           chans = held ? { ...sample.channels, [channel]: held.arr } : sample.channels;
           // The data on screen is the held frame's when the channel is absent
@@ -1074,7 +1085,8 @@ export function dataSpec(binding) {
           drawAs(currentKind());
         } catch (err) {
           if (mySeq === refreshSeq) {
-            stage.replaceChildren(el("div", "error", String(err)));
+            failure = String(err);
+            stage.replaceChildren(el("div", "error", failure));
           }
         }
       };
@@ -1166,6 +1178,7 @@ export function dataSpec(binding) {
         refresh();
       });
       panel.onRemove = () => {
+        refreshSeq++; // a sample still loading must not draw, nor build a viewer
         offFrame();
         offFocus();
         offView();

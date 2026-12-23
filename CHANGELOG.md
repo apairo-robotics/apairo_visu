@@ -28,6 +28,16 @@
 - `--max-points` and `--every` below 1 are refused on the command line.
 - The wheel ships the provenance note of the vendored 3D engine.
 
+### Found in a browser
+
+- Studio: the cloud view settings are closed until `view` is pressed (they were
+  open on every data panel), and hidden options stay hidden.
+- Studio: closing a 3D panel releases its WebGL context; after some fifteen
+  openings the browser dropped the oldest one, a panel still on screen.
+- Studio: a 3D panel closed while its frame loads builds no viewer.
+- Studio: resizing a panel keeps the reason of a failed frame on screen instead
+  of "no data".
+
 ### Found by the review of 2026-12-09
 
 - Studio: the frame-metrics panel names the frame's real shape and says its
