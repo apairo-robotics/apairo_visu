@@ -193,3 +193,52 @@ def test_the_pipeline_gets_the_viewer_point_key(viewer_module):
     viewer._build_window()
     assert viewer._cached_labels[0] is not None
     assert "FAILED" not in viewer._timing_labels[0].text
+
+
+@pytest.mark.parametrize("first", [False, True])
+def test_the_camera_ignores_non_returns(viewer_module, monkeypatch, first):
+    """NaN non-returns made the bounding box, or the top view's height, NaN."""
+    xyz = np.array([[1, 1, 1, 0], [2, 2, 2, 0], [np.nan] * 4], np.float32)
+    if first:
+        xyz = xyz[::-1]
+    seen = []
+    monkeypatch.setattr(viewer_module.o3d.utility, "Vector3dVector", seen.append)
+    v = _open(viewer_module, pipelines=[Pipeline("p")])
+    scene = MagicMock()
+    v._cached_pts, v._scenes = [xyz], [scene]
+
+    seen.clear()
+    v._reset_camera()
+    v._sync_cameras()
+    v._look_bev()
+
+    assert len(seen) == 2
+    assert all(len(points) == 2 and np.isfinite(points).all() for points in seen)
+    eye = scene.scene.camera.look_at.call_args.args[1]
+    assert np.isfinite(eye).all()
+
+
+def test_hover_picks_only_among_drawn_points(viewer_module):
+    """A class unticked in the filter was still picked by the hover tooltip."""
+    v = _open(viewer_module, pipelines=[Pipeline("p")])
+    scene = v._scenes[0]
+    scene.frame = MagicMock(x=0, y=0, width=100, height=100)
+    scene.scene.camera.get_view_matrix.return_value = np.eye(4)
+    scene.scene.camera.get_projection_matrix.return_value = np.eye(4)
+    v._hover_label = _Label()
+    pts = np.array([[0, 0, 0, 0], [0.1, 0.1, 0, 0]], np.float32)
+    v._on_pipeline_done(v._refresh_id, 0, pts, np.array([1, 2]), 1.0)
+    v._display_mode = 0              # semantic: the class filter applies
+    v._semantic_maps = [{1: "grass", 2: "tree"}]
+    v._class_ids_list = [[1, 2]]
+    v._active_classes_list = [{2}]   # grass unticked
+    v._update_cloud(0, pts, np.array([1, 2]))
+
+    v._update_hover_info(50, 50)     # on the hidden point, next to the tree
+
+    assert "tree" in v._hover_label.text
+
+    v._active_classes_list = [set()]
+    v._update_cloud(0, pts, np.array([1, 2]))
+    v._update_hover_info(50, 50)
+    assert v._hover_label.text == "--"

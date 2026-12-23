@@ -72,6 +72,13 @@ C_TRAJ_PAST   = [0.20, 0.60, 1.00]
 C_TRAJ_FUTURE = [1.00, 0.60, 0.10]
 
 
+def _finite_xyz(pts: np.ndarray) -> np.ndarray:
+    """The rows of *pts* with a finite position, in float64: the NaN
+    non-returns of an organized cloud would poison any bounds."""
+    xyz = pts[:, :3].astype(np.float64)
+    return xyz[np.isfinite(xyz).all(axis=1)]
+
+
 class LidarViewer:
     """Interactive 3-D LiDAR viewer for any apairo synchronous dataset.
 
@@ -157,6 +164,7 @@ class LidarViewer:
         self._mats:              list[rendering.MaterialRecord] = []
         self._cached_pts:        list[np.ndarray | None]      = [None] * n
         self._cached_labels:     list[np.ndarray | None]      = [None] * n
+        self._drawn_masks:       list[np.ndarray | None]      = [None] * n
         self._camera_initialized: list[bool]                  = [False] * n
         self._pipeline_active:   list[bool]                   = [True]  * n
 
@@ -487,7 +495,11 @@ class LidarViewer:
     def _find_hover_point(self, lx: int, ly: int) -> int | None:
         """Index of the point nearest viewport-local ``(lx, ly)``, or ``None``."""
         pts = self._cached_pts[0]
-        if pts is None or len(pts) == 0:
+        if pts is None or self._drawn_masks[0] is None:
+            return None
+        # Pick among what is on screen, not among the filtered-out classes.
+        drawn = np.flatnonzero(self._drawn_masks[0])
+        if not len(drawn):
             return None
         try:
             frame = self._scenes[0].frame
@@ -497,7 +509,8 @@ class LidarViewer:
             cam  = self._scenes[0].scene.camera
             view = np.asarray(cam.get_view_matrix())         # world -> camera
             proj = np.asarray(cam.get_projection_matrix())   # camera -> clip
-            return pick_nearest(pts, view, proj, W, H, lx, ly, radius=15.0)
+            hit = pick_nearest(pts[drawn], view, proj, W, H, lx, ly, radius=15.0)
+            return None if hit is None else int(drawn[hit])
         except Exception:
             return None
 
@@ -798,6 +811,7 @@ class LidarViewer:
             # it stays visible -- grey when the colour map lacks it too.
             hidden = set(self._class_ids_list[i]) - self._active_classes_list[i]
             mask &= ~np.isin(labels, list(hidden))
+        self._drawn_masks[i] = mask
 
         xyz_f = xyz[mask].astype(np.float64)
         if len(xyz_f) == 0:
@@ -860,8 +874,11 @@ class LidarViewer:
         pts = self._cached_pts[i]
         if pts is None:
             return
+        xyz = _finite_xyz(pts)
+        if not len(xyz):
+            return
         pcd = o3d.geometry.PointCloud()
-        pcd.points = o3d.utility.Vector3dVector(pts[:, :3].astype(np.float64))
+        pcd.points = o3d.utility.Vector3dVector(xyz)
         bounds = pcd.get_axis_aligned_bounding_box()
         self._scenes[i].setup_camera(60, bounds, bounds.get_center())
 
@@ -873,10 +890,11 @@ class LidarViewer:
         """Reset all viewports to the bounding box of pipeline 0."""
         if self._cached_pts[0] is None:
             return
+        xyz = _finite_xyz(self._cached_pts[0])
+        if not len(xyz):
+            return
         pcd = o3d.geometry.PointCloud()
-        pcd.points = o3d.utility.Vector3dVector(
-            self._cached_pts[0][:, :3].astype(np.float64)
-        )
+        pcd.points = o3d.utility.Vector3dVector(xyz)
         bounds = pcd.get_axis_aligned_bounding_box()
         for scene in self._scenes:
             scene.setup_camera(60, bounds, bounds.get_center())
@@ -885,7 +903,8 @@ class LidarViewer:
         pts_list = [p for p in self._cached_pts if p is not None]
         if not pts_list:
             return
-        z_max  = max(float(np.max(p[:, 2])) for p in pts_list)
+        z = np.concatenate([_finite_xyz(p)[:, 2] for p in pts_list])
+        z_max  = float(z.max()) if z.size else 0.0
         height = max(z_max + 15.0, 20.0)
         for scene in self._scenes:
             scene.scene.camera.look_at(

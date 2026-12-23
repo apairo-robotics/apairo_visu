@@ -139,6 +139,10 @@ class KeyColormap(Colormap):
                   normalise per-frame (colours not comparable across frames).
         vmax:     Fixed upper bound for normalisation.
 
+    Raises:
+        KeyError: The sample does not carry *key* (misspelled, or not on this
+            frame of an asynchronous dataset).
+
     Example::
 
         Pipeline("Height CSF", point_key="voxelised", label_key=None,
@@ -153,10 +157,15 @@ class KeyColormap(Colormap):
         self.vmax = vmax
 
     def __call__(self, pts: np.ndarray, sample=None) -> np.ndarray:
-        if sample is not None and self.key in sample.data:
+        if sample is None:  # called on a bare point array
+            v = pts[:, 0]
+        elif self.key in sample.data:
             v = np.asarray(sample.data[self.key], dtype=np.float32).ravel()
         else:
-            v = pts[:, 0]
+            raise KeyError(
+                f"KeyColormap: no key {self.key!r} in this sample; available: "
+                f"{', '.join(sorted(map(str, sample.data)))}"
+            )
         if self.vmin is None and self.vmax is None:
             return self.gradient(v)
         return self.gradient(v, vmin=self.vmin, vmax=self.vmax)

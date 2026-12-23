@@ -168,3 +168,13 @@ def test_a_single_colour_is_an_error_with_or_without_nan_points(tmp_path):
         with pytest.raises(ValueError, match="one colour per point"):
             view(ds, save=str(tmp_path / "rec.rrd"),
                  pipelines=[Pipeline("p", label_key=None, colormap_fn=single)])
+
+
+def test_a_key_colormap_refuses_a_key_the_frame_does_not_have():
+    """A misspelled key silently coloured the cloud by x."""
+    sample = Sample(data={"ground_height": np.zeros(3), "lidar": np.zeros((3, 3))})
+    with pytest.raises(KeyError) as error:
+        KeyColormap("ground_heigth")(np.zeros((3, 3)), sample)
+    message = str(error.value)
+    assert "ground_heigth" in message
+    assert "ground_height" in message and "lidar" in message
