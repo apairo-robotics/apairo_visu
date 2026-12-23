@@ -123,14 +123,24 @@ def create_app(
             raise HTTPException(status_code=404, detail=f"unknown node {node_id!r}")
         return detail
 
-    @app.get("/api/node/{node_id}/sample/{index}")
-    def get_sample(node_id: str, index: int, channels: str | None = None) -> dict:
+    def sample_or_refuse(node_id: str, index: int) -> dict:
         try:
             result = registry.sample(node_id, index)
         except IndexError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+        except Exception as exc:
+            # A loader or transform that raises on this frame is about the
+            # data: say what it said rather than answer a bare 500.
+            raise HTTPException(
+                status_code=422, detail=f"{type(exc).__name__}: {exc}"
+            )
         if result is None:
             raise HTTPException(status_code=404, detail=f"unknown node {node_id!r}")
+        return result
+
+    @app.get("/api/node/{node_id}/sample/{index}")
+    def get_sample(node_id: str, index: int, channels: str | None = None) -> dict:
+        result = sample_or_refuse(node_id, index)
         data = result["data"]
         if channels:
             wanted = set(channels.split(","))
@@ -222,13 +232,7 @@ def create_app(
             raise HTTPException(status_code=400, detail=f"unknown catalog entry {entry_id!r}")
         node_id = payload["node_id"]
         channel = payload["channel"]
-        try:
-            result = registry.sample(node_id, index)
-        except IndexError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-        if result is None:
-            raise HTTPException(status_code=404, detail=f"unknown node {node_id!r}")
-        channels = result["data"]
+        channels = sample_or_refuse(node_id, index)["data"]
         if channel not in channels:
             raise HTTPException(status_code=400, detail=f"channel {channel!r} absent at this node")
 
@@ -272,7 +276,9 @@ def serve(
     import uvicorn
 
     app = create_app(datasets, title=title, max_points=max_points, host=host)
-    url = f"http://{host}:{port}"
+    # An IPv6 address is bracketed in a URL.
+    name = f"[{host}]" if ":" in host and not host.startswith("[") else host
+    url = f"http://{name}:{port}"
     if open_browser:
         threading.Timer(0.8, webbrowser.open, args=(url,)).start()
     print(f"apairo studio serving on {url}  (Ctrl-C to stop)")
