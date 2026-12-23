@@ -219,7 +219,16 @@ export function seriesSpec(binding) {
           for (let i = 0; i < count; i++) {
             if (!Number.isFinite(values[i])) { started = false; continue; }
             if (started) ctx.lineTo(px(i), py(values[i]));
-            else { ctx.moveTo(px(i), py(values[i])); started = true; }
+            else {
+              ctx.moveTo(px(i), py(values[i]));
+              started = true;
+              // A value between two gaps has no segment to show it: dot it
+              // (every value, on a channel interleaved with others).
+              if (!Number.isFinite(values[i + 1])) {
+                ctx.fillStyle = color;
+                ctx.fillRect(px(i) - 1, py(values[i]) - 1, 2, 2);
+              }
+            }
           }
           ctx.stroke();
         };
@@ -271,6 +280,7 @@ export function seriesSpec(binding) {
             else {
               for (const k of Object.keys(page.cols)) merged.cols[k] = merged.cols[k].concat(page.cols[k]);
               merged.stop = page.stop;
+              merged.error ??= page.error;
             }
             if (!page.truncated || page.stop <= from) { merged.truncated = false; break; }
             from = page.stop;
@@ -279,7 +289,8 @@ export function seriesSpec(binding) {
           data = merged;
           stale = false;
           paintControls();
-          meta.textContent = `${channel} @ ${nodeLabel} · ${data.stop - data.start} frames`;
+          meta.textContent = `${channel} @ ${nodeLabel} · ${data.stop - data.start} frames` +
+            (data.error ? ` · ${data.error}` : "");
           draw();
         } catch (err) {
           if (mySeq === seq) meta.textContent = String(err);

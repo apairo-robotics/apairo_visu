@@ -8,16 +8,26 @@ import { decodeArray } from "./arrays.js";
 // event -- deterministic captures (headless screenshots, visual tests).
 const SNAPSHOT = new URLSearchParams(location.search).has("snapshot");
 
+// The server's own words for a refused request ("Type: message").
+const reason = (body) => (body?.detail ? `: ${body.detail}` : "");
+
 export async function api(path) {
   if (SNAPSHOT) {
     const xhr = new XMLHttpRequest();
     xhr.open("GET", path, false);
     xhr.send();
-    if (xhr.status !== 200) throw new Error(`${path} -> HTTP ${xhr.status}`);
+    if (xhr.status !== 200) {
+      let body = null;
+      try { body = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
+      throw new Error(`${path} -> HTTP ${xhr.status}${reason(body)}`);
+    }
     return JSON.parse(xhr.responseText);
   }
   const res = await fetch(path);
-  if (!res.ok) throw new Error(`${path} -> HTTP ${res.status}`);
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(`${path} -> HTTP ${res.status}${reason(body)}`);
+  }
   return res.json();
 }
 

@@ -5,6 +5,8 @@ import { categorical, finiteRange, rgbCss, viridis } from "./colors.js";
 
 export function previewKind(shape, dtype) {
   if (shape.length === 3 && (shape[2] === 3 || shape[2] === 4)) return "image";
+  // A column of per-point values (N, 1) has no second coordinate to plot.
+  if (shape.length === 2 && shape[1] === 1 && shape[0] > 16) return "hist";
   // Per-point arrays with xyz columns open in the 3D viewer; 2-column
   // point lists fall back to the top-down BEV scatter.
   if (shape.length === 2 && shape[1] <= 32 && shape[0] > 16)
@@ -124,6 +126,9 @@ export function cloudColorMapper(spec) {
 // the default fit ({cx, cy, scale} -- see cloudFit) so callers can
 // zoom/pan.
 export function drawCloud(canvas, arr, color, view = null, size = 1.7) {
+  if (!(arr.shape[1] >= 2)) {
+    throw new Error(`a top view needs 2 columns, got shape ${arr.shape.join(" × ")}`);
+  }
   const [n, stride] = arr.shape;
   const ctx = canvas.getContext("2d");
   const w = canvas.width, h = canvas.height;

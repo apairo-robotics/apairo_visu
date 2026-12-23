@@ -155,6 +155,9 @@ export function pipelineSpec(svg) {
       panel.body.appendChild(svg);
       panel.body.appendChild(el("div", "hint", "drag to pan · scroll to zoom · click a node"));
       let suppressClick = false;
+      // The svg outlives the panel: its listeners go when the panel does.
+      const bound = new AbortController();
+      const { signal } = bound;
 
       const vb = svg.viewBox.baseVal;
       const toWorld = (e) => {
@@ -172,36 +175,37 @@ export function pipelineSpec(svg) {
         vb.y = p.y - (p.y - vb.y) * k;
         vb.width *= k;
         vb.height *= k;
-      }, { passive: false });
+      }, { passive: false, signal });
       let drag = null;
       svg.addEventListener("pointerdown", (e) => {
         drag = { x: e.clientX, y: e.clientY, vx: vb.x, vy: vb.y, moved: false };
         svg.setPointerCapture(e.pointerId);
-      });
+      }, { signal });
       svg.addEventListener("pointermove", (e) => {
         if (!drag) return;
         if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 3) drag.moved = true;
         const r = svg.getBoundingClientRect();
         vb.x = drag.vx - ((e.clientX - drag.x) / r.width) * vb.width;
         vb.y = drag.vy - ((e.clientY - drag.y) / r.height) * vb.height;
-      });
+      }, { signal });
       svg.addEventListener("pointerup", () => {
         suppressClick = Boolean(drag && drag.moved);
         drag = null;
-      });
+      }, { signal });
 
       svg.querySelectorAll("[data-node]").forEach((g) => {
         g.addEventListener("click", (e) => {
           e.stopPropagation();
           if (suppressClick) { suppressClick = false; return; }
           store.setSelected(g.dataset.node);
-        });
+        }, { signal });
       });
-      panel.onRemove = store.onSelect((nodeId) => {
+      const offSelect = store.onSelect((nodeId) => {
         svg.querySelectorAll(".node.selected").forEach((g) => g.classList.remove("selected"));
         const g = svg.querySelector(`[data-node="${nodeId}"]`);
         if (g) g.classList.add("selected");
       });
+      panel.onRemove = () => { offSelect(); bound.abort(); };
     },
   };
 }

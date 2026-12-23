@@ -343,6 +343,33 @@ function initTrackSelect() {
 
 /* ----------------------------------------------------------------- boot */
 
+// A saved layout may be restored over another (or a grown) dataset served on
+// the same port: each panel takes its length and shape from what is served
+// now, and loses its binding when its node or channel is no longer there.
+async function refreshBindings(node) {
+  if (!node) return;
+  if (node.dir) {
+    await Promise.all((node.kids || []).map(refreshBindings));
+    return;
+  }
+  const binding = node.binding;
+  if (!binding) return;
+  try {
+    const detail = await store.detailAt(binding.nodeId);
+    // Transform nodes list no channels: only their label can be checked.
+    const rows = (detail.channels || []).filter((c) => c.key);
+    const row = rows.find((c) => c.key === binding.channel);
+    if (detail.label !== binding.nodeLabel || (rows.length && !row)) {
+      node.binding = null;
+      return;
+    }
+    binding.len = detail.len ?? binding.len;
+    if (row?.shape) binding.shape = row.shape;
+  } catch {
+    node.binding = null; // unknown node
+  }
+}
+
 async function init() {
   initTheme();
   const slider = initSlider();
@@ -408,7 +435,10 @@ async function init() {
   let restored = false;
   try {
     const saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) || "null");
-    if (saved) restored = manager.restore(saved, make);
+    if (saved) {
+      await refreshBindings(saved);
+      restored = manager.restore(saved, make);
+    }
   } catch { /* corrupt layout: fall through to the default */ }
   if (!restored || !manager.byKey("pipeline")) {
     manager.panels.slice().forEach((p) => manager.remove(p.id));

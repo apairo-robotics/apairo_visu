@@ -70,6 +70,13 @@ const cloud = fakeCanvas();
 views.drawCloud(cloud, decodeArray(enc(pts, "int64", [100, 2])), 0);
 out.cloudPoints = cloud.rects.length;
 
+// (N, 1) per-point channel: a column of values, not a point list
+out.columnKind = views.previewKind([1000, 1], "float32");
+try {
+  views.drawCloud(fakeCanvas(), { data: new Float32Array([5, 5, 9, 9]), shape: [4, 1] }, 0);
+  out.columnCloud = "drawn";
+} catch (err) { out.columnCloud = String(err.message); }
+
 // values >= 1000 keep their digits
 out.values = views.valuesText({ data: new Float64Array([448123.45, 448129.87, 1731312001, 1001, 1002]) });
 out.exact = views.valuesText({ data: new Float64Array([1700000000.1, 1700000000.2, 123456789012]) });
@@ -237,3 +244,171 @@ def test_each_data_panel_keeps_its_own_cloud_origin():
     src = (SRC / "datapanel.js").read_text()
     assert "let sceneOrigin" not in src
     assert "inst.origin = cloudOrigin(" in src and "origin: null" in src
+
+
+# The panels build DOM: a generic stand-in element is enough to run the app,
+# once the vendored 3D engine (which imports three.js) is replaced by a stub.
+DOM = """
+export const drawn = [];
+export function node(tag) {
+  const listeners = {}, found = {};
+  let dashed = false, at = null;
+  const n = {
+    tag, style: {}, dataset: {}, children: [], value: "", textContent: "",
+    width: 0, height: 0, clientWidth: 0, clientHeight: 0,
+    classList: { add() {}, remove() {}, toggle() {} },
+    append(...k) { n.children.push(...k); },
+    appendChild(k) { n.children.push(k); return k; },
+    prepend() {}, remove() {}, blur() {}, setAttribute() {}, removeAttribute() {},
+    setPointerCapture() {}, closest: () => null,
+    replaceChildren(...k) { n.children = k; },
+    querySelector(sel) { return (found[sel] ||= node(sel)); },
+    querySelectorAll() { return []; },
+    addEventListener(t, f, opts) {
+      if (opts?.signal?.aborted) return;
+      (listeners[t] ||= new Set()).add(f);
+      opts?.signal?.addEventListener("abort", () => listeners[t].delete(f));
+    },
+    removeEventListener(t, f) { listeners[t]?.delete(f); },
+    fire(t, e = {}) {
+      for (const f of [...(listeners[t] || [])]) f({ preventDefault() {}, stopPropagation() {}, ...e });
+    },
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }),
+    viewBox: { baseVal: { x: 0, y: 0, width: 1000, height: 1000 } },
+    getContext: () => ({
+      clearRect() {}, beginPath() { at = null; }, stroke() {}, fill() {}, fillText() {},
+      measureText: () => ({ width: 1 }),
+      setLineDash(d) { dashed = d.length > 0; },
+      moveTo(x, y) { at = [x, y]; },
+      // Marks left on the canvas, the dashed frame cursor apart.
+      lineTo(x, y) { if (!dashed) drawn.push(at, [x, y]); at = [x, y]; },
+      arc(x, y) { drawn.push([x, y]); },
+      fillRect(x, y, w, h) { drawn.push([x + w / 2, y + h / 2]); },
+    }),
+  };
+  return n;
+}
+const roots = node("document");
+globalThis.document = {
+  createElement: node, querySelector: (s) => roots.querySelector(s),
+  documentElement: { dataset: {} },
+};
+globalThis.window = node("window");
+window.matchMedia = () => ({ matches: false, addEventListener() {} });
+const saved = {};
+globalThis.localStorage = {
+  getItem: (k) => saved[k] ?? null, setItem: (k, v) => { saved[k] = String(v); },
+};
+globalThis.location = { search: "" };
+globalThis.getComputedStyle = () => ({ getPropertyValue: () => "#000" });
+globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+export const tick = () => new Promise((r) => setTimeout(r, 30));
+"""
+
+
+def _app_run(tmp_path, body):
+    src = tmp_path / "src"
+    shutil.copytree(SRC, src)
+    (src / "engine" / "viewer.js").write_text("export class Viewer {}\n")
+    (tmp_path / "dom.mjs").write_text(DOM)
+    (tmp_path / "package.json").write_text('{"type": "module"}')
+    script = tmp_path / "app.mjs"
+    script.write_text('import { node, drawn, tick } from "./dom.mjs";\n' + body)
+    run = subprocess.run([node, str(script)], capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    return json.loads(run.stdout)
+
+
+def test_a_series_with_gaps_is_visible(tmp_path):
+    """On an asynchronous dataset a channel has a value every other frame at
+    best; a line broken at each gap drew nothing at all."""
+    out = _app_run(tmp_path, """
+const values = Array.from({ length: 20 }, (_, i) => (i % 2 ? null : i));
+globalThis.fetch = async () => ({ ok: true, json: async () => (
+  { start: 0, stop: 20, truncated: false, cols: { "0": values } }) });
+const { seriesSpec } = await import("./src/seriespanel.js");
+const panel = { body: node("div"), controls: node("div") };
+seriesSpec({ nodeId: "n0", nodeLabel: "x", channel: "c", len: 20, shape: [6] }).build(panel);
+drawn.length = 0;
+panel.controls.children.at(-1).fire("click");   // plot
+await tick();
+console.log(JSON.stringify(new Set(drawn.map(([x]) => Math.round(x))).size));
+""")
+    assert out == 10
+
+
+def _restore(tmp_path, detail):
+    return _app_run(tmp_path, """
+const binding = { nodeId: "n0", nodeLabel: "RawDataset", channel: "lidar", len: 10 };
+localStorage.setItem("studio.layout.v2", JSON.stringify({ dir: "row", kids: [
+  { key: "pipeline", binding: null }, { key: "data:n0:lidar", binding }] }));
+location.search = "?frame=500";
+const asked = [];
+globalThis.fetch = async (url) => {
+  asked.push(url);
+  const body = url === "/api/node/n0" ? %s
+    : url === "/api/catalog" ? { modules: [] }
+    : url.includes("/frames/") ? { indices: [] }
+    : { index: 0, len: 1000, channels: {} };
+  return { ok: true, json: async () => body };
+};
+await import("./src/app.js");
+await tick();
+console.log(JSON.stringify({
+  samples: asked.filter((u) => u.includes("/sample/")),
+  layout: localStorage.getItem("studio.layout.v2"),
+}));
+""" % json.dumps(detail))
+
+
+def test_a_restored_panel_takes_the_length_served_now(tmp_path):
+    """A layout saved on a shorter dataset clamped its panels to the old end."""
+    out = _restore(tmp_path, {
+        "label": "RawDataset", "len": 1000, "channels": [{"key": "lidar", "shape": [4, 3]}]})
+    assert out["samples"] == ["/api/node/n0/sample/500"]
+    assert '"len":1000' in out["layout"]
+
+
+@pytest.mark.parametrize("detail", [
+    {"label": "OtherDataset", "len": 1000, "channels": [{"key": "lidar"}]},
+    {"label": "RawDataset", "len": 1000, "channels": [{"key": "camera"}]},
+])
+def test_a_restored_panel_of_another_dataset_is_dropped(tmp_path, detail):
+    out = _restore(tmp_path, detail)
+    assert out["samples"] == []
+    assert "data:n0:lidar" not in out["layout"]
+    # The rest of the saved layout stands (no fall back to the default one).
+    assert "pipeline" in out["layout"] and "inspector" not in out["layout"]
+
+
+def test_reopening_the_graph_panel_does_not_stack_zoom_handlers(tmp_path):
+    out = _app_run(tmp_path, """
+const { pipelineSpec } = await import("./src/datapanel.js");
+const svg = node("svg"), box = svg.viewBox.baseVal, scales = [];
+for (let i = 0; i < 3; i++) {
+  const panel = { body: node("div"), controls: node("div") };
+  pipelineSpec(svg).build(panel);
+  box.width = 1000;
+  svg.fire("wheel", { deltaY: 1, clientX: 50, clientY: 50 });
+  scales.push(Math.round(box.width));
+  panel.onRemove();
+}
+console.log(JSON.stringify(scales));
+""")
+    assert out == [1120, 1120, 1120]
+
+
+def test_a_refused_request_shows_the_server_reason(tmp_path):
+    out = _app_run(tmp_path, """
+globalThis.fetch = async () => ({ ok: false, status: 422,
+  json: async () => ({ detail: "ValueError: bad calibration" }) });
+const { api } = await import("./src/store.js");
+try { await api("/api/node/n0/sample/0"); } catch (err) { console.log(JSON.stringify(err.message)); }
+""")
+    assert out == "/api/node/n0/sample/0 -> HTTP 422: ValueError: bad calibration"
+
+
+def test_a_column_vector_is_not_read_as_a_cloud(front):
+    """An (N, 1) per-point channel was drawn as points (v[i], v[i+1])."""
+    assert front["columnKind"] == "hist"
+    assert "needs 2 columns" in front["columnCloud"]
