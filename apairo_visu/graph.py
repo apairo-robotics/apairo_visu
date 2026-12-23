@@ -396,22 +396,22 @@ def export(dataset, path: str | Path) -> Path:
     if path.suffix == ".svg":
         from . import graph_render
 
-        path.write_text(graph_render.to_svg(spec))
+        path.write_text(graph_render.to_svg(spec), encoding="utf-8")
         return path
 
     if path.suffix in (".html", ".htm"):
         from . import graph_render
 
-        path.write_text(graph_render.to_html(spec))
+        path.write_text(graph_render.to_html(spec), encoding="utf-8")
         return path
 
     if path.suffix in (".mmd", ".mermaid"):
-        path.write_text(to_mermaid(spec))
+        path.write_text(to_mermaid(spec), encoding="utf-8")
         return path
 
     dot = to_dot(spec)
     if path.suffix in (".dot", ".gv"):
-        path.write_text(dot)
+        path.write_text(dot, encoding="utf-8")
         return path
 
     fmt = path.suffix.lstrip(".") or "png"

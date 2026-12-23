@@ -1,8 +1,13 @@
 """RELLIS-3D — three-way traversability comparison with Rerun.
 
   Pipeline 1 — Semantic GT        : RELLIS semantic labels (20 classes)
-  Pipeline 2 — Trav — trajectory  : TraversabilityFromTrajectory on-the-fly
+  Pipeline 2 — Trav — trajectory  : TraversabilityFromTrajectory, computed up front
   Pipeline 3 — Trav — labels      : TraversabilityFromLabels on-the-fly
+
+TraversabilityFromTrajectory is a sequence preprocessor: it needs the whole
+trajectory, so it cannot run frame by frame inside a Pipeline. It is run once
+over every scan before the viewer opens, and the Pipeline step only looks up
+the labels of the frame being shown.
 
 Usage:
     python examples/rerun/view_rellis_traversability.py
@@ -13,6 +18,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import types
 from pathlib import Path
 
 import numpy as np
@@ -60,7 +66,16 @@ def main() -> None:
     cfg_trav_tj = TRAVERSABILITY_TRAJECTORY_CFG
     cfg_trav_tj["robot_radius"] = cfg_trav_tj["robot_radius"] if args.radius is None else args.radius
 
-    trav_traj_proc = TraversabilityFromTrajectory(poses_4x4, **cfg_trav_tj)
+    # Label every scan from the trajectory, once. This reads all the scans.
+    print("  computing the trajectory traversability ...")
+    trav_traj = TraversabilityFromTrajectory(**cfg_trav_tj)(
+        types.SimpleNamespace(data={"lidar": ds[i].data["lidar"], "poses": poses_4x4[i]})
+        for i in range(n)
+    )
+
+    def trav_traj_proc(pts, labels, frame_idx=0):
+        return pts, np.asarray(trav_traj[frame_idx], dtype=np.int64)
+
     trav_labs_proc = TraversabilityFromLabels()
 
     if args.sequence is not None:
@@ -88,7 +103,7 @@ def main() -> None:
         frames     = frames,
         pipelines  = [
             Pipeline("Semantic GT",       [rf]),
-            Pipeline("Trav — trajectory", [rf, trav_traj_proc]),
+            Pipeline("Trav — trajectory", [trav_traj_proc, rf]),
             Pipeline("Trav — labels",     [rf, trav_labs_proc]),
         ],
     )

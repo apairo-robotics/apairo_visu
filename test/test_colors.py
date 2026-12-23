@@ -51,3 +51,13 @@ def test_intensity_colors_is_grayscale():
     # grayscale: all three channels equal per row
     np.testing.assert_allclose(out[:, 0], out[:, 1])
     np.testing.assert_allclose(out[:, 1], out[:, 2])
+
+
+def test_a_nan_point_does_not_flatten_height_and_intensity_colours():
+    """Review 2026-12-09: one NaN (non-return) gave the whole cloud one colour."""
+    z = np.array([0.0, 1.0, 2.0, 3.0, np.nan])
+    for fn in (height_colors, intensity_colors):
+        out = fn(z)
+        assert out.shape == (5, 3)
+        assert np.isfinite(out).all()
+        assert len(np.unique(out[:4], axis=0)) == 4

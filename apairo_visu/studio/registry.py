@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import inspect
 import os
+from bisect import bisect_right
 from typing import Any
 
 import numpy as np
@@ -84,6 +85,7 @@ class StudioRegistry:
         self._channel_cache: dict[str, list[dict]] = {}
         self._track_cache: dict[tuple[str, str], dict] = {}
         self._stems_cache: dict[str, np.ndarray | None] = {}
+        self._sequence_cache: dict[str, np.ndarray | None] = {}
         self._file_cache: dict[tuple[str, str], str | None] = {}
 
     # ------------------------------------------------------------- queries
@@ -200,11 +202,17 @@ class StudioRegistry:
             try:
                 ref = ds.frame_info(index)
                 stem = self._stem(ds, index)
+                sequence = getattr(ref, "sequence", None)
+                # Named as in the sequences table: a concatenation qualifies
+                # the ids its roots share, frame_info keeps the bare one.
+                ids = self._frame_sequences(ds)
+                if sequence is not None and ids is not None:
+                    sequence = str(ids[index])
                 # Base datasets return a ref with sequence=None -- only a
                 # named sequence (or a nameable file) is worth showing.
-                if getattr(ref, "sequence", None) is not None or stem is not None:
+                if sequence is not None or stem is not None:
                     out["frame"] = {
-                        "sequence": getattr(ref, "sequence", None),
+                        "sequence": sequence,
                         "channel": getattr(ref, "channel", None),
                         "row": getattr(ref, "row", None),
                     }
@@ -245,6 +253,10 @@ class StudioRegistry:
         frame. Ranges are capped at ``_SERIES_CAP`` frames per request
         (``truncated`` flags it; the front pages with start/stop).
 
+        A frame that lacks the channel is a plain ``None``; one that fails to
+        load is a ``None`` too, and the first such failure is reported under
+        ``error``.
+
         Dataset nodes only -- returns ``None`` for unknown or transform
         nodes. Channel loading is narrowed with ``select`` when the dataset
         supports it, so a lidar+camera frame is not loaded to plot the imu.
@@ -265,21 +277,40 @@ class StudioRegistry:
         except Exception:
             pass
         values: dict[int, list] = {c: [] for c in cols}
+        flat = self._series_flat(ds, channel)
+        error = None
         for i in range(start, stop):
             try:
                 frame = np.asarray(src[i].data[channel])
-            except Exception:
+            except Exception as exc:
+                if error is None and not self._lacks(ds, i, channel, exc):
+                    error = f"{type(exc).__name__}: {exc}"
                 for c in cols:
                     values[c].append(None)
                 continue
             for c in cols:
-                values[c].append(self._reduce(frame, c))
-        return {
+                values[c].append(self._reduce(frame, c, flat))
+        result = {
             "start": start,
             "stop": stop,
             "truncated": truncated,
             "cols": {str(c): values[c] for c in cols},
         }
+        if error is not None:
+            result["error"] = error
+        return result
+
+    @staticmethod
+    def _lacks(ds, index: int, channel: str, exc: Exception) -> bool:
+        """Does *exc* only say that frame *index* does not carry *channel*?"""
+        if not isinstance(exc, KeyError):
+            return False
+        if exc.args == (channel,):
+            return True
+        try:
+            return ds.frame_info(index).channel not in (None, channel)
+        except Exception:
+            return False
 
     def frames(self, node_id: str, channel: str) -> dict | None:
         """Global frame indices whose frame carries *channel* (cached).
@@ -362,12 +393,16 @@ class StudioRegistry:
         stems = (track or {}).get("stems")
         # A synchronous dataset has no per-channel timeline: every frame
         # carries the channel, so the listing is the whole frame axis.
-        if not indices:
+        synchronous = not indices
+        if synchronous:
             try:
                 indices = list(range(len(ds)))
             except Exception:
                 indices = []
             stems = None
+        # A sequence id can come back (concat(a, a)): rows restart per run.
+        runs = (self._sequences(ds) or []) if synchronous else []
+        starts = [run["start"] for run in runs]
         seq_ids = getattr(ds, "frame_sequence_ids", None)
         seq_ids = None if seq_ids is None else np.asarray(seq_ids)
         if sequence is not None and seq_ids is not None:
@@ -388,13 +423,29 @@ class StudioRegistry:
             entry: dict = {"index": index, "pos": k}
             if stems is not None:
                 entry["stem"] = stems[k]
+            elif synchronous:
+                entry["stem"] = self._stem(ds, index)
             try:
                 ref = ds.frame_info(index)
                 seq = getattr(ref, "sequence", None)
                 row = getattr(ref, "row", None)
                 entry["sequence"] = None if seq is None else str(seq)
                 entry["row"] = None if row is None else int(row)
+                if starts and entry["sequence"] is not None:
+                    # frame_info counts rows over the whole dataset here; the
+                    # list shows them per sequence, as an asynchronous root does.
+                    entry["row"] = index - starts[bisect_right(starts, index) - 1]
+                named = self._profiled_file(ds, channel, index) if synchronous else None
+                if named is not None:
+                    entry["file"], entry["bytes"] = named
+                    entry["timestamp"] = None
+                    if seq_ids is not None and entry["sequence"] is not None:
+                        entry["sequence"] = str(seq_ids[index])
+                    rows.append(entry)
+                    continue
                 owner = self._owner(ds, entry["sequence"])
+                if seq_ids is not None and entry["sequence"] is not None:
+                    entry["sequence"] = str(seq_ids[index])
                 if owner is not None and entry["row"] is not None:
                     name, size, shared = self._file_of(owner, channel, entry["row"])
                     entry["file"] = name
@@ -461,6 +512,23 @@ class StudioRegistry:
         except Exception:
             size = None
         return name, size, True
+
+    @staticmethod
+    def _profiled_file(ds, channel: str, index: int) -> tuple | None:
+        """``(name, bytes)`` of frame *index* on a profiled dataset.
+
+        Those keep one path per frame in ``_files[channel]`` (SemanticKITTI,
+        RELLIS, GOOSE); ``None`` for anything laid out otherwise.
+        """
+        files = (getattr(ds, "_files", None) or {}).get(channel)
+        if not isinstance(files, (list, tuple)) or not 0 <= index < len(files):
+            return None
+        path = str(files[index])
+        try:
+            size = os.stat(path).st_size
+        except OSError:
+            size = None
+        return os.path.basename(path), size
 
     def _channel_file(self, owner, channel: str) -> str | None:
         """The lone data file of a channel directory, cached per channel.
@@ -554,6 +622,17 @@ class StudioRegistry:
                 self._stems_cache[key] = None
         return self._stems_cache[key]
 
+    def _frame_sequences(self, ds) -> np.ndarray | None:
+        """Sequence id per global frame, materialized once (as the stems are)."""
+        key = str(id(ds))
+        if key not in self._sequence_cache:
+            try:
+                ids = getattr(ds, "frame_sequence_ids", None)
+                self._sequence_cache[key] = None if ids is None else np.asarray(ids)
+            except Exception:
+                self._sequence_cache[key] = None
+        return self._sequence_cache[key]
+
     def _stem(self, ds, index: int) -> str | None:
         """On-disk filename stem of global frame *index* (``None`` if none)."""
         stems = self._frame_stems(ds)
@@ -564,15 +643,33 @@ class StudioRegistry:
         except Exception:
             return None
 
+    def _series_flat(self, ds, channel: str) -> bool | None:
+        """Whether *channel* is a small matrix (index into ``a.flat``).
+
+        Decided once per channel from the channel table, as the front does
+        (``componentOptions``), so a cloud whose point count dips under 16
+        is not read as a matrix mid-series. ``None``: shape unknown, each
+        frame decides.
+        """
+        for row in self._channels(ds):
+            if row.get("key") == channel:
+                shape = row.get("shape")
+                if shape is None:
+                    return None
+                return len(shape) == 2 and shape[0] <= 16 and shape[0] * shape[1] <= 64
+        return None
+
     @staticmethod
-    def _reduce(a: np.ndarray, c: int) -> float | None:
+    def _reduce(a: np.ndarray, c: int, flat: bool | None = None) -> float | None:
         try:
+            if flat is None:
+                flat = a.ndim == 2 and a.shape[0] <= 16
             if a.ndim == 1:
                 val = float(a[c]) if 0 <= c < a.shape[0] else None
-            elif a.ndim == 2 and a.shape[0] <= 16:
+            elif a.ndim == 2 and flat:
                 val = float(a.flat[c]) if 0 <= c < a.size else None
             elif a.ndim == 2:
-                col = a[:, min(c, a.shape[1] - 1)].astype(np.float64)
+                col = a[:, c].astype(np.float64) if 0 <= c < a.shape[1] else np.empty(0)
                 col = col[np.isfinite(col)]
                 val = float(col.mean()) if col.size else None
             else:

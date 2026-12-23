@@ -219,7 +219,16 @@ export function seriesSpec(binding) {
           for (let i = 0; i < count; i++) {
             if (!Number.isFinite(values[i])) { started = false; continue; }
             if (started) ctx.lineTo(px(i), py(values[i]));
-            else { ctx.moveTo(px(i), py(values[i])); started = true; }
+            else {
+              ctx.moveTo(px(i), py(values[i]));
+              started = true;
+              // A value between two gaps has no segment to show it: dot it
+              // (every value, on a channel interleaved with others).
+              if (!Number.isFinite(values[i + 1])) {
+                ctx.fillStyle = color;
+                ctx.fillRect(px(i) - 1, py(values[i]) - 1, 2, 2);
+              }
+            }
           }
           ctx.stroke();
         };
@@ -258,13 +267,30 @@ export function seriesSpec(binding) {
           : String(Number(colX.value) || 0);
         meta.textContent = `${channel} · loading [${start}, ${stop})…`;
         try {
-          data = await store.api(
-            `/api/node/${nodeId}/series/${encodeURIComponent(channel)}` +
-            `?cols=${cols}&start=${start}&stop=${stop}`);
-          if (mySeq !== seq) return;
+          // The server caps a request: page through [start, stop) until the
+          // whole range is in, dropping out if a newer plot superseded this.
+          let from = start;
+          let merged = null;
+          for (;;) {
+            const page = await store.api(
+              `/api/node/${nodeId}/series/${encodeURIComponent(channel)}` +
+              `?cols=${cols}&start=${from}&stop=${stop}`);
+            if (mySeq !== seq) return;
+            if (!merged) merged = { ...page, cols: { ...page.cols } };
+            else {
+              for (const k of Object.keys(page.cols)) merged.cols[k] = merged.cols[k].concat(page.cols[k]);
+              merged.stop = page.stop;
+              merged.error ??= page.error;
+            }
+            if (!page.truncated || page.stop <= from) { merged.truncated = false; break; }
+            from = page.stop;
+            meta.textContent = `${channel} · loading [${from}, ${stop})…`;
+          }
+          data = merged;
           stale = false;
           paintControls();
-          meta.textContent = `${channel} @ ${nodeLabel} · ${data.stop - data.start} frames`;
+          meta.textContent = `${channel} @ ${nodeLabel} · ${data.stop - data.start} frames` +
+            (data.error ? ` · ${data.error}` : "");
           draw();
         } catch (err) {
           if (mySeq === seq) meta.textContent = String(err);

@@ -18,6 +18,8 @@ import argparse
 import sys
 from pathlib import Path
 
+from .._cli_types import positive_int
+
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -69,7 +71,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--max-points",
-        type=int,
+        type=positive_int,
         default=150_000,
         help="decimate per-point channels above this many rows "
         "before sending them to the browser (default: 150000)",

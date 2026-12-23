@@ -1036,3 +1036,137 @@ def test_cli_sync_on_unknown_channel_errors(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(studio, "launch", lambda *ds, **kw: pytest.fail("launched"))
     assert cli.main([str(tmp_path), "--sync", "lidarr", "--no-browser"]) == 1
     assert "cannot synchronize on 'lidarr'" in capsys.readouterr().err
+
+
+def test_big_endian_channel_is_sent_as_an_array():
+    """Review 2026-12-09: /sample sent a big-endian channel as a repr."""
+    from apairo_visu.studio.protocol import encode_channels
+
+    out = encode_channels({"c": np.arange(3, dtype=">f4")}, 10)
+    assert out["c"]["dtype"] == "float32" and out["c"]["shape"] == [3]
+
+
+class VaryingCloud(ArrayDataset):
+    """Radar-like (N, 4) clouds whose point count varies per frame."""
+
+    COUNTS = [40, 12, 30, 8]
+
+    def __init__(self):
+        self._set_keys(["radar"])
+
+    def __len__(self):
+        return len(self.COUNTS)
+
+    def _load(self, idx):
+        from apairo.core.sample import Sample
+
+        pts = np.zeros((self.COUNTS[idx], 4), np.float32)
+        pts[:, 0] = np.linspace(10, 30, self.COUNTS[idx])
+        return Sample(data={"radar": pts})
+
+
+def test_series_reads_a_small_cloud_as_a_cloud():
+    """Review 2026-12-09: a cloud under 17 points was read as a matrix."""
+    reg = StudioRegistry([VaryingCloud()])
+    node_id = reg.spec.nodes[0].id
+    result = reg.series(node_id, "radar", [0, 7])
+    assert result["cols"]["0"] == pytest.approx([20.0] * 4)
+    assert result["cols"]["7"] == [None] * 4
+
+
+def test_entries_of_a_profiled_dataset_name_file_stem_and_sequence_row():
+    """Review 2026-12-09: a profiled dataset listed no file and global rows."""
+    from pathlib import Path
+
+    import apairo
+    from apairo.dataset.semantic_kitti.dataset import SemanticKittiDataset
+
+    asset = Path(apairo.__file__).resolve().parents[1] / "test" / "assets" / "mini_semantic_kitti"
+    if not asset.exists():
+        pytest.skip("mini_semantic_kitti asset not available")
+    reg = StudioRegistry([SemanticKittiDataset(str(asset))])
+    top = reg.spec.nodes[0].id
+    rows = reg.entries(top, "labels")["entries"]
+    assert [r["row"] for r in rows] == [0, 1, 2, 0, 1, 2]
+    assert [r["stem"] for r in rows] == ["000000", "000001", "000002"] * 2
+    assert all(r["file"] == r["stem"] + ".label" for r in rows)
+
+
+class _ConcatLike(ArrayDataset):
+    """Sequence ids as a concatenation builds them: qualified when two roots
+    share a sequence name, while frame_info keeps the bare one."""
+
+    def __init__(self, ids):
+        super().__init__(n=len(ids), keys=("lidar",))
+        self._ids = ids
+
+    @property
+    def frame_sequence_ids(self):
+        return np.array(self._ids)
+
+    def frame_info(self, idx):
+        return SeqArrayDataset._Ref(
+            self._ids[idx].split("/")[-1], None, idx % 2)
+
+
+def test_the_frame_header_names_the_sequence_as_the_table_does():
+    reg = StudioRegistry([_ConcatLike(["a/00", "a/00", "b/00", "b/00"])])
+    node_id = reg.spec.nodes[0].id
+    assert reg.sample(node_id, 2)["frame"]["sequence"] == "b/00"
+    rows = reg.entries(node_id, "lidar")["entries"]
+    assert [r["sequence"] for r in rows] == ["a/00", "a/00", "b/00", "b/00"]
+
+
+def test_rows_restart_with_each_run_of_a_repeated_sequence():
+    reg = StudioRegistry([_ConcatLike(["00", "00", "01", "01", "00", "00"])])
+    rows = reg.entries(reg.spec.nodes[0].id, "lidar")["entries"]
+    assert [r["row"] for r in rows] == [0, 1, 0, 1, 0, 1]
+
+
+def _broken_transform_client():
+    def boom(arr):
+        raise ValueError("bad calibration")
+
+    ds = ArrayDataset(n=3, keys=("lidar",)).transform(
+        "lidar", boom, output="x", in_place=False)
+    app = create_app([ds], catalog=_test_catalog())
+    client = TestClient(app, base_url="http://127.0.0.1",
+                        raise_server_exceptions=False)
+    node_id = next(n.id for n in app.state.registry.spec.nodes
+                   if n.kind == "dataset")
+    return client, node_id
+
+
+def test_a_failing_transform_is_reported_not_a_bare_500():
+    client, node_id = _broken_transform_client()
+    reply = client.get(f"/api/node/{node_id}/sample/0")
+    assert reply.status_code == 422
+    assert reply.json()["detail"] == "ValueError: bad calibration"
+
+    reply = client.post("/api/try", json={
+        "entry_id": "fake_transforms.Scale", "node_id": node_id, "channel": "x"})
+    assert reply.status_code == 422
+    assert reply.json()["detail"] == "ValueError: bad calibration"
+
+    series = client.get(f"/api/node/{node_id}/series/x").json()
+    assert series["error"] == "ValueError: bad calibration"
+
+
+def test_a_frame_without_the_channel_is_not_a_series_error():
+    reg = StudioRegistry([AsyncishDataset()])
+    result = reg.series(reg.spec.nodes[0].id, "lidar", [0])
+    assert result["cols"]["0"] == [0.0, 0.0, None, None]
+    assert "error" not in result
+
+
+@pytest.mark.parametrize("host, url", [
+    ("::1", "http://[::1]:8710"),
+    ("127.0.0.1", "http://127.0.0.1:8710"),
+])
+def test_serve_prints_a_url_a_browser_can_open(monkeypatch, capsys, host, url):
+    uvicorn = pytest.importorskip("uvicorn")
+    from apairo_visu.studio import server
+
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: None)
+    server.serve([ArrayDataset(n=1)], host=host, open_browser=False)
+    assert f"serving on {url} " in capsys.readouterr().out

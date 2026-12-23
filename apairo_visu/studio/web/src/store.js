@@ -8,16 +8,26 @@ import { decodeArray } from "./arrays.js";
 // event -- deterministic captures (headless screenshots, visual tests).
 const SNAPSHOT = new URLSearchParams(location.search).has("snapshot");
 
+// The server's own words for a refused request ("Type: message").
+const reason = (body) => (body?.detail ? `: ${body.detail}` : "");
+
 export async function api(path) {
   if (SNAPSHOT) {
     const xhr = new XMLHttpRequest();
     xhr.open("GET", path, false);
     xhr.send();
-    if (xhr.status !== 200) throw new Error(`${path} -> HTTP ${xhr.status}`);
+    if (xhr.status !== 200) {
+      let body = null;
+      try { body = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
+      throw new Error(`${path} -> HTTP ${xhr.status}${reason(body)}`);
+    }
     return JSON.parse(xhr.responseText);
   }
   const res = await fetch(path);
-  if (!res.ok) throw new Error(`${path} -> HTTP ${res.status}`);
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(`${path} -> HTTP ${res.status}${reason(body)}`);
+  }
   return res.json();
 }
 
@@ -198,28 +208,30 @@ export function locate(nodeId, stem, { channel, sequence } = {}) {
 
 // One channel of one PRECISE frame (not the global frame): used to hold the
 // last available data when the bound channel is absent at the current
-// frame. Cached for the session: frames are immutable while serving.
-const oneCache = new Map(); // `${nodeId}:${index}:${channel}` -> promise
+// frame. Frames are immutable while serving, but a decoded cloud weighs
+// megabytes: only the latest frame per node+channel is kept, so a scan
+// through thousands of held frames does not accumulate them.
+const oneCache = new Map(); // `${nodeId}:${channel}` -> {index, promise}
 
 export function sampleOne(nodeId, index, channel) {
-  const key = `${nodeId}:${index}:${channel}`;
-  if (!oneCache.has(key)) {
-    const promise = api(
-      `/api/node/${nodeId}/sample/${index}?channels=${encodeURIComponent(channel)}`
-    ).then((payload) => {
-      const encoded = payload.channels[channel];
-      return {
-        index,
-        timestamp: payload.timestamp ?? null,
-        frame: payload.frame ?? null,
-        arr: encoded === undefined || encoded.repr !== undefined
-          ? null
-          : decodeArray(encoded),
-      };
-    });
-    oneCache.set(key, promise);
-  }
-  return oneCache.get(key);
+  const key = `${nodeId}:${channel}`;
+  const hit = oneCache.get(key);
+  if (hit && hit.index === index) return hit.promise;
+  const promise = api(
+    `/api/node/${nodeId}/sample/${index}?channels=${encodeURIComponent(channel)}`
+  ).then((payload) => {
+    const encoded = payload.channels[channel];
+    return {
+      index,
+      timestamp: payload.timestamp ?? null,
+      frame: payload.frame ?? null,
+      arr: encoded === undefined || encoded.repr !== undefined
+        ? null
+        : decodeArray(encoded),
+    };
+  });
+  oneCache.set(key, { index, promise });
+  return promise;
 }
 
 // Decoded channels of one frame at a node (clamped to its length): the

@@ -7,10 +7,11 @@ import * as store from "./store.js";
 import { Viewer } from "./engine/viewer.js";
 import {
   cloudColorMapper, cloudColorValues, cloudFit, columnStats, columnStatsLine,
-  drawCloud, drawHist, drawSource, fmt, imageCanvas, previewKind,
+  drawCloud, drawHist, drawSource, fmt, imageCanvas, metricsTitle, previewKind,
   rasterCanvas, sourceFit, statsLine, uniqueCounts, valuesText,
 } from "./views.js";
-import { majorityColors, voxelize } from "./voxels.js";
+import { seekTrack, shownSequence } from "./seek.js";
+import { cloudOrigin, majorityColors, voxelize } from "./voxels.js";
 
 export const el = (tag, cls, text) => {
   const node = document.createElement(tag);
@@ -154,6 +155,9 @@ export function pipelineSpec(svg) {
       panel.body.appendChild(svg);
       panel.body.appendChild(el("div", "hint", "drag to pan · scroll to zoom · click a node"));
       let suppressClick = false;
+      // The svg outlives the panel: its listeners go when the panel does.
+      const bound = new AbortController();
+      const { signal } = bound;
 
       const vb = svg.viewBox.baseVal;
       const toWorld = (e) => {
@@ -171,36 +175,41 @@ export function pipelineSpec(svg) {
         vb.y = p.y - (p.y - vb.y) * k;
         vb.width *= k;
         vb.height *= k;
-      }, { passive: false });
+      }, { passive: false, signal });
       let drag = null;
       svg.addEventListener("pointerdown", (e) => {
         drag = { x: e.clientX, y: e.clientY, vx: vb.x, vy: vb.y, moved: false };
-        svg.setPointerCapture(e.pointerId);
-      });
+      }, { signal });
       svg.addEventListener("pointermove", (e) => {
         if (!drag) return;
-        if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 3) drag.moved = true;
+        if (!drag.moved
+            && Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 3) {
+          drag.moved = true;
+          // Only now: a captured pointer's click goes to the svg, not the node.
+          svg.setPointerCapture(e.pointerId);
+        }
         const r = svg.getBoundingClientRect();
         vb.x = drag.vx - ((e.clientX - drag.x) / r.width) * vb.width;
         vb.y = drag.vy - ((e.clientY - drag.y) / r.height) * vb.height;
-      });
+      }, { signal });
       svg.addEventListener("pointerup", () => {
         suppressClick = Boolean(drag && drag.moved);
         drag = null;
-      });
+      }, { signal });
 
       svg.querySelectorAll("[data-node]").forEach((g) => {
         g.addEventListener("click", (e) => {
           e.stopPropagation();
           if (suppressClick) { suppressClick = false; return; }
           store.setSelected(g.dataset.node);
-        });
+        }, { signal });
       });
-      panel.onRemove = store.onSelect((nodeId) => {
+      const offSelect = store.onSelect((nodeId) => {
         svg.querySelectorAll(".node.selected").forEach((g) => g.classList.remove("selected"));
         const g = svg.querySelector(`[data-node="${nodeId}"]`);
         if (g) g.classList.add("selected");
       });
+      panel.onRemove = () => { offSelect(); bound.abort(); };
     },
   };
 }
@@ -367,8 +376,15 @@ const MAX_OUTLINED_CELLS = 40000;
 // occupied one gets outlined, and the cloud can be replaced by one centroid
 // per cell. Returns {points, vox, capped} — what ended up on screen, and what
 // it was cut into.
-function feedCloud3d(viewer, arr, spec) {
+// The origin lives on the panel's 3D instance (``inst.origin``): its hysteresis
+// compares with the previous frame of the same panel only.
+function feedCloud3d(inst, arr, spec) {
+  const viewer = inst.viewer;
   const [n, stride] = arr.shape;
+  // Positions go to the engine in float32: subtract an origin chosen in
+  // doubles so a world-frame cloud keeps its precision (see cloudOrigin).
+  inst.origin = cloudOrigin(arr.data, n, stride, viewSettings.voxelSize, inst.origin);
+  const [ox, oy, oz] = inst.origin.origin;
   const toColor = cloudColorMapper(spec);
   const pos = new Float32Array(n * 3);
   const rgb = new Float32Array(n * 3);
@@ -378,7 +394,7 @@ function feedCloud3d(viewer, arr, spec) {
     const y = Number(arr.data[i * stride + 1]);
     const z = Number(arr.data[i * stride + 2]);
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
-    pos[k * 3] = x; pos[k * 3 + 1] = y; pos[k * 3 + 2] = z;
+    pos[k * 3] = x - ox; pos[k * 3 + 1] = y - oy; pos[k * 3 + 2] = z - oz;
     const c = toColor(spec.values[i]);
     rgb[k * 3] = c[0] / 255; rgb[k * 3 + 1] = c[1] / 255; rgb[k * 3 + 2] = c[2] / 255;
     k++;
@@ -639,6 +655,9 @@ export function dataSpec(binding) {
       });
 
       let arr = null;
+      // Why the last sample could not be read, or null: a redraw (resize, mode
+      // change) must keep it on screen.
+      let failure = null;
       // Channels of the current sample: the color select offers per-point
       // siblings (labels) and cloudColorValues resolves them.
       let chans = null;
@@ -649,6 +668,11 @@ export function dataSpec(binding) {
       // transform nodes, which have no event timeline. Fetched once, cached
       // by the store.
       let track = null;
+      // Sequence runs of the node, to resolve a typed stem in the sequence on
+      // screen (null: the dataset has none).
+      const sequencesOf = async () => {
+        try { return (await store.detailAt(nodeId)).sequences ?? null; } catch { return null; }
+      };
       const loadTrack = async () => {
         if (track !== null) return track;
         try {
@@ -677,18 +701,6 @@ export function dataSpec(binding) {
         const k = posOf(track.indices, globalIndex);
         if (k < 0 || track.indices[k] !== globalIndex) return null;
         return track.stems ? track.stems[k] : String(k);
-      };
-      // The inverse, for what the user types: a stem (000850, or 850 without
-      // the padding nobody types) and, failing that, a plain channel row.
-      const seek = (t, text) => {
-        const numeric = /^\d+$/.test(text);
-        if (t.stems) {
-          const k = t.stems.findIndex((s) => s === text ||
-            (numeric && /^\d+$/.test(s) && Number(s) === Number(text)));
-          if (k >= 0) return k;
-        }
-        if (numeric && Number(text) < t.indices.length) return Number(text);
-        return -1;
       };
       // Zoom state per 2-D stage: null = auto-fit. Survives frame changes so
       // a zoom holds while scrubbing (watch one bush across a sequence);
@@ -839,7 +851,13 @@ export function dataSpec(binding) {
       let v3dTimer = null;
       const drop3d = () => {
         if (v3dTimer) { clearTimeout(v3dTimer); v3dTimer = null; }
-        if (v3d) { v3d.viewer.dispose(); v3d = null; }
+        if (v3d) {
+          v3d.viewer.dispose();
+          // dispose() keeps the context until garbage collection, and past
+          // the browser's limit the oldest one -- a panel still open -- goes.
+          v3d.viewer.renderer.forceContextLoss();
+          v3d = null;
+        }
       };
       const ensure3d = () => {
         if (v3d) return v3d;
@@ -850,7 +868,7 @@ export function dataSpec(binding) {
         // engine documents for multi-viewer hosts).
         viewer.flyGate = hasKeys;
         applyViewSettings(viewer);
-        v3d = { host, viewer, framed: false };
+        v3d = { host, viewer, framed: false, origin: null };
         return v3d;
       };
 
@@ -896,6 +914,7 @@ export function dataSpec(binding) {
         gearBtn.hidden = kind !== "cloud" && kind !== "cloud3d";
         if (gearBtn.hidden) { settings.hidden = true; gearBtn.classList.remove("primed"); }
         bgrBtn.hidden = kind !== "image";
+        if (failure) { stage.appendChild(el("div", "error", failure)); return; }
         if (!arr) { stage.appendChild(el("div", "placeholder", "no data")); return; }
         if (arr.repr !== undefined) { stage.appendChild(el("div", "chan-values", arr.repr)); return; }
         try {
@@ -904,7 +923,7 @@ export function dataSpec(binding) {
             stage.appendChild(inst.host);
             inst.viewer.resize(); // the host just got its size from the stage
             const spec = colorSpec();
-            const fed = feedCloud3d(inst.viewer, arr, spec);
+            const fed = feedCloud3d(inst, arr, spec);
             // After setCloud, not before: it rebuilds the ground grid, which
             // would come back visible on every frame otherwise.
             applyViewSettings(inst.viewer);
@@ -1022,6 +1041,7 @@ export function dataSpec(binding) {
           return {
             arr: held.arr,
             index: held.index,
+            frame: held.frame,
             note: ` · ${ahead ? "first" : "held"} (${delta} ${ahead ? "ahead" : "old"})`,
           };
         } catch {
@@ -1040,6 +1060,7 @@ export function dataSpec(binding) {
             held = await holdLast(sample);
           }
           if (mySeq !== refreshSeq) return;
+          failure = null;
           arr = sample.channels[channel] ?? held?.arr ?? null;
           chans = held ? { ...sample.channels, [channel]: held.arr } : sample.channels;
           // The data on screen is the held frame's when the channel is absent
@@ -1048,12 +1069,17 @@ export function dataSpec(binding) {
           const shown = held ? held.index : sample.index;
           const name = nameOf(shown);
           frameInput.value = name ?? String(shown);
+          if (!track) { // synchronous: no per-channel file stems to type
+            frameInput.title = "This panel's frame: the dataset's global frame "
+              + "index. Type one and press Enter to seek.";
+          }
           // The panel's own channel leads (`lidar 000850`); the global index
           // and the sequence follow as context, because the interleaved
           // index is the one thing nobody can act on.
           const head = name != null
             ? `${channel} ${name} · frame ${shown}` : `frame ${shown}`;
-          const seq = sample.frame?.sequence ? ` · ${sample.frame.sequence}` : "";
+          const seqName = shownSequence(sample, held);
+          const seq = seqName ? ` · ${seqName}` : "";
           meta.textContent = arr && arr.shape
             ? `${head}${seq} · ${arr.dtype} · ${arr.shape.join(" × ")}` +
               (arr.fullRows ? ` (showing ${arr.shape[0]} of ${arr.fullRows})` : "") +
@@ -1063,7 +1089,8 @@ export function dataSpec(binding) {
           drawAs(currentKind());
         } catch (err) {
           if (mySeq === refreshSeq) {
-            stage.replaceChildren(el("div", "error", String(err)));
+            failure = String(err);
+            stage.replaceChildren(el("div", "error", failure));
           }
         }
       };
@@ -1102,7 +1129,7 @@ export function dataSpec(binding) {
           goTo(Math.max(0, Math.min(Number(text) || 0, (len ?? 1) - 1)));
           return;
         }
-        const k = seek(t, text);
+        const k = seekTrack(t, text, await sequencesOf(), local ?? store.getFrame());
         if (k < 0) { refresh(); return; } // unknown: restore what is shown
         goTo(t.indices[k]);
       };
@@ -1155,6 +1182,7 @@ export function dataSpec(binding) {
         refresh();
       });
       panel.onRemove = () => {
+        refreshSeq++; // a sample still loading must not draw, nor build a viewer
         offFrame();
         offFocus();
         offView();
@@ -1256,7 +1284,7 @@ export function metricsSpec() {
               }
             }
           }
-          panel.body.appendChild(section(`${name} — ${arr.shape.join(" × ")}`, table));
+          panel.body.appendChild(section(metricsTitle(name, arr), table));
         }
       };
 

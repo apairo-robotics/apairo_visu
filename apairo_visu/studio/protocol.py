@@ -78,6 +78,8 @@ def encode_channels(data: dict, max_points: int) -> dict:
         except Exception:
             channels[str(name)] = {"repr": repr(value)}
             continue
+        if arr.dtype.byteorder == ">":  # same normalisation as encode_array
+            arr = arr.astype(arr.dtype.newbyteorder("<"))
         if str(arr.dtype) not in SUPPORTED_DTYPES or arr.ndim == 0:
             channels[str(name)] = {"repr": repr(value)}
             continue

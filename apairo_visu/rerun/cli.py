@@ -1,12 +1,10 @@
 """apairo_visu.rerun command-line interface.
 
-Exposed two ways, both calling :func:`main`:
-
-* ``apairo rerun ...`` -- ecosystem subcommand discovered by the apairo CLI
-  through the ``apairo.cli_plugins`` entry-point group.  apairo never depends on
-  apairo_visu.rerun; it dispatches to whatever is installed (same mechanism as
-  ``apairo extractor``).
-* ``apairo-rerun ...``  -- standalone console script.
+Exposed as ``apairo rerun ...``, an ecosystem subcommand the apairo CLI
+discovers through the ``apairo.cli_plugins`` entry-point group and reaches
+:func:`main` through :mod:`apairo_visu.rerun_entry`. apairo never depends on apairo_visu.rerun (same mechanism as
+``apairo ros``). It needs the ``[rerun]`` extra; without it, the entry point says
+what to install.
 
 Replay a sequence and watch the chosen sensors evolve along the timeline: one 3D
 view per ``--lidar`` channel, one 2D view per ``--camera`` channel, side by side.
@@ -31,6 +29,7 @@ import numpy as np
 
 import apairo
 
+from apairo_visu._cli_types import positive_int
 from apairo_visu.rerun import ColumnColormap, ImageChannel, Pipeline, load_label_config, red_blue, view
 
 # --label-config default per --as: the profiled datasets each have one
@@ -247,7 +246,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--as", dest="as_", metavar="CLASS", choices=list(_DATASETS),
                    default="RawDataset",
                    help="dataset class to load with (default: RawDataset)")
-    p.add_argument("--every", type=int, default=1, help="log every Nth frame")
+    p.add_argument("--every", type=positive_int, default=1, help="log every Nth frame")
     p.add_argument("--start", default=None,
                    help="first frame: an integer position (e.g. 100) or a fraction "
                         "of the sequence as a float in [0,1] (e.g. 0.5). Overrides --idx.")
@@ -256,7 +255,7 @@ def _build_parser() -> argparse.ArgumentParser:
                         "(e.g. 0.8). Default: end of the sequence.")
     p.add_argument("--idx", type=int, default=0,
                    help="first frame position (legacy alias of --start)")
-    p.add_argument("--max-points", type=int, default=None, dest="max_points",
+    p.add_argument("--max-points", type=positive_int, default=None, dest="max_points",
                    help="subsample each cloud to at most this many points")
     p.add_argument("--point-radius", type=float, default=None, dest="point_radius",
                    help="world-space radius for all logged points")
@@ -425,6 +424,27 @@ def main(argv: Optional[list[str]] = None) -> int:
         hi = _resolve_pos(args.end, n, n)
         return base[lo:max(lo, hi):args.every]
 
+    # An unknown --sequence is an error whichever branch below builds the frames.
+    if args.sequence is not None and not single_sequence:
+        seq_ids = list(getattr(ds, "sequence_ids", []) or [])
+        if args.sequence not in seq_ids:
+            avail = f" Available: {', '.join(seq_ids)}." if seq_ids else ""
+            print(f"Sequence '{args.sequence}' not found.{avail}", file=sys.stderr)
+            return 1
+
+    def _frames_of_sequence(ds) -> list[int]:
+        if single_sequence or args.sequence is None:
+            # Already loaded from the sequence's own directory (see load_path
+            # above) -- ds *is* the requested sequence, nothing left to filter.
+            return list(range(len(ds)))
+        # Global frame indices for the sequence via the public provenance
+        # API. ``sequence()._indices`` is local on a RawDataset root (base
+        # frame = the sub-dataset), so feeding it as global indices showed
+        # the wrong sequences — frame_sequence_ids is correctly global on
+        # root and profiled.
+        fsi = np.asarray(ds.frame_sequence_ids)
+        return np.flatnonzero(fsi == args.sequence).tolist()
+
     # ----------------------------------------------------------------- transforms
     labels_synced = False
     if labels_x:
@@ -456,7 +476,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 ds = ds.transform(lk, TransformPoints(mount), in_place=False)
             if pose_x:
                 ds = ds.transform(ApplyPose(lidar=lk, pose=pose_x), in_place=False)
-        frames = _pick(list(range(len(ds))))
+        frames = _pick(_frames_of_sequence(ds))
     elif pose_x:
         if not lidar_x:
             print("--pose lifts point clouds into the world frame — pass --lidar too.",
@@ -464,7 +484,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             return 1
         ref = lidar_x[0]
         others = [k for k in lidar_x + camera_x + [pose_x] if k != ref]
-        ds = ds.synchronize(reference=ref, method={k: "nearest" for k in others})
+        if not ds.is_synchronous:  # a profiled dataset is aligned already
+            ds = ds.synchronize(reference=ref, method={k: "nearest" for k in others})
         ds = ds.transform(pose_x, PoseTo4x4(), in_place=False)  # pose channel -> 4x4 (passthrough if already)
         for lk in lidar_x:
             if args.range_max is not None:
@@ -472,34 +493,14 @@ def main(argv: Optional[list[str]] = None) -> int:
             if mount is not None:
                 ds = ds.transform(lk, TransformPoints(mount), in_place=False)
             ds = ds.transform(ApplyPose(lidar=lk, pose=pose_x), in_place=False)  # dynamic pose -> world frame
-        frames = _pick(list(range(len(ds))))
+        frames = _pick(_frames_of_sequence(ds))
     else:
         for lk in lidar_x:
             if args.range_max is not None:
                 ds = _apply_range(ds, lk, label_for.get(lk), RangeFilter(max=args.range_max))
             if mount is not None:
                 ds = ds.transform(lk, TransformPoints(mount), in_place=False)
-        if single_sequence:
-            # Already loaded from the sequence's own directory (see load_path
-            # above) -- ds *is* the requested sequence, nothing left to filter.
-            base = list(range(len(ds)))
-        else:
-            seq_ids = list(getattr(ds, "sequence_ids", []) or [])
-            if args.sequence is not None:
-                if args.sequence not in seq_ids:
-                    avail = f" Available: {', '.join(seq_ids)}." if seq_ids else ""
-                    print(f"Sequence '{args.sequence}' not found.{avail}", file=sys.stderr)
-                    return 1
-                # Global frame indices for the sequence via the public provenance
-                # API. ``sequence()._indices`` is local on a RawDataset root (base
-                # frame = the sub-dataset), so feeding it as global indices showed
-                # the wrong sequences — frame_sequence_ids is correctly global on
-                # root and profiled.
-                fsi = np.asarray(ds.frame_sequence_ids)
-                base = np.flatnonzero(fsi == args.sequence).tolist()
-            else:
-                base = list(range(len(ds)))
-        frames = _pick(base)
+        frames = _pick(_frames_of_sequence(ds))
 
     print(f"  {len(ds)} frames"
           f"\n  lidar: {lidar_x or '-'}   camera: {camera_x or '-'}"

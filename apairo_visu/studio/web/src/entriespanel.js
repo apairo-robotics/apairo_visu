@@ -10,6 +10,7 @@
 import { el } from "./datapanel.js";
 import { fillSelect } from "./panels.js";
 import * as store from "./store.js";
+import { pagePosition } from "./seek.js";
 
 const PAGE = 200;
 
@@ -119,19 +120,14 @@ export function entriesSpec(binding) {
 
       // Page to whichever entry holds a global frame index (the "here"
       // button and the current-frame highlight both need it).
+      let seqRuns = null; // detail.sequences, to count positions under a filter
       const pageToFrame = async (frame) => {
         // The track is already cached client-side by the data panels; reuse
         // it rather than asking the server to walk the listing again.
         try {
           const { indices } = await store.channelFrames(nodeId, channel);
           if (!indices.length) return load(Math.max(0, frame - PAGE / 2));
-          let lo = 0, hi = indices.length - 1, best = 0;
-          while (lo <= hi) {
-            const m = (lo + hi) >> 1;
-            if (indices[m] <= frame) { best = m; lo = m + 1; } else hi = m - 1;
-          }
-          // `best` counts the whole track; a sequence filter shifts the page
-          // origin, so let the server-side total clamp it.
+          const best = pagePosition(indices, frame, seqRuns, sequence());
           await load(Math.max(0, best - Math.floor(PAGE / 4)));
         } catch {
           await load(0);
@@ -173,6 +169,7 @@ export function entriesSpec(binding) {
         try {
           const detail = await store.detailAt(nodeId);
           const seqs = detail.sequences || [];
+          seqRuns = seqs;
           fillSelect(seqSel, [
             ["", "all sequences"],
             ...seqs.map((s) => [s.id, s.id]),
