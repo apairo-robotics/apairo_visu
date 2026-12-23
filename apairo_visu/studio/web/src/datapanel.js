@@ -179,11 +179,15 @@ export function pipelineSpec(svg) {
       let drag = null;
       svg.addEventListener("pointerdown", (e) => {
         drag = { x: e.clientX, y: e.clientY, vx: vb.x, vy: vb.y, moved: false };
-        svg.setPointerCapture(e.pointerId);
       }, { signal });
       svg.addEventListener("pointermove", (e) => {
         if (!drag) return;
-        if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 3) drag.moved = true;
+        if (!drag.moved
+            && Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 3) {
+          drag.moved = true;
+          // Only now: a captured pointer's click goes to the svg, not the node.
+          svg.setPointerCapture(e.pointerId);
+        }
         const r = svg.getBoundingClientRect();
         vb.x = drag.vx - ((e.clientX - drag.x) / r.width) * vb.width;
         vb.y = drag.vy - ((e.clientY - drag.y) / r.height) * vb.height;

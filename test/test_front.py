@@ -519,3 +519,20 @@ def test_vendored_code_ships_its_licence():
         licence = library / "LICENSE"
         assert "Permission is hereby granted" in licence.read_text(encoding="utf-8")
         assert licence.relative_to(project / "apairo_visu").as_posix() in package_data
+
+
+def test_a_click_on_a_graph_node_is_not_captured_by_the_canvas(tmp_path):
+    """A browser gives the click to the element holding the pointer: capturing it
+    on pointerdown meant no node could ever be selected. Only a drag captures."""
+    out = _app_run(tmp_path, """
+const { pipelineSpec } = await import("./src/datapanel.js");
+const svg = node("svg"), captured = [];
+svg.setPointerCapture = (id) => captured.push(id);
+pipelineSpec(svg).build({ body: node("div"), controls: node("div") });
+const at = (x) => ({ clientX: x, clientY: 50, pointerId: 7 });
+svg.fire("pointerdown", at(50)); svg.fire("pointermove", at(51)); svg.fire("pointerup", at(51));
+const onClick = captured.length;
+svg.fire("pointerdown", at(50)); svg.fire("pointermove", at(80)); svg.fire("pointermove", at(90));
+console.log(JSON.stringify([onClick, captured]));
+""")
+    assert out == [0, [7]]

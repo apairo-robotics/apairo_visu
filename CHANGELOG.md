@@ -31,6 +31,8 @@
 
 ### Found in a browser
 
+- Studio: clicking a node of the pipeline graph selects it again (the graph
+  took the pointer on press, so the click never reached the node).
 - Studio: the cloud view settings are closed until `view` is pressed (they were
   open on every data panel), and hidden options stay hidden.
 - Studio: closing a 3D panel releases its WebGL context; after some fifteen
